@@ -45,6 +45,8 @@ def classify_rules(text: str) -> str | None:
         return COMMAND
     if _QUESTION_RE.match(t) or _SMALLTALK_RE.match(t):
         return CHAT
+    if _SELF_RE.match(t):  # "aku ...", "istriku ...", "my ..." = telling, unless "aku mau kamu buka ..."
+        return COMMAND if _WANT_RE.match(t) and _VERB_RE.search(" ".join(t.split()[:7])) else CHAT
     if _VERB_RE.search(first_words):
         return COMMAND
     if t.endswith("?"):
@@ -52,8 +54,12 @@ def classify_rules(text: str) -> str | None:
     return None
 
 
+_SELF_RE = re.compile(r"^\W*(?:aku|saya|gue|gua|kami|i|i'm|im|my|we|our|\w{3,}ku|\w{3,}nya)\b", re.I)
+_WANT_RE = re.compile(r"^\W*(?:aku|saya|gue|gua|i)\W+(?:mau|ingin|pengen|pingin|minta|want|need|would\s+like)\b", re.I)
+
 _LLM_PROMPT = ("Klasifikasikan input pengguna untuk asisten pribadi. Jawab SATU kata saja: PERINTAH jika "
-               "pengguna menyuruh melakukan sesuatu, atau OBROLAN jika bertanya / mengobrol.\nInput: {text}")
+               "pengguna menyuruh asisten melakukan atau membuat sesuatu. OBROLAN jika bertanya, mengobrol, atau "
+               "bercerita / memberi informasi tentang dirinya.\nInput: {text}")
 
 
 def classify(text: str, llm=None) -> str:

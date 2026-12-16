@@ -12,13 +12,14 @@ from prompt_toolkit.key_binding import KeyBindings
 from prompt_toolkit.patch_stdout import patch_stdout
 from prompt_toolkit.styles import Style
 
-from ..agent.core import ACTIVE, STANDBY, Agent
+from ..agent.core import ACTIVE, STANDBY, Agent, Reply
 from ..agent.wake import detect_wake
 from ..audio.mic import MicListener, MicUnavailable, input_devices
 from ..audio.stt import WhisperSTT, is_garbage
 from ..audio.tts import SayTTS, speakable
 from ..config import expand, load_persona
 from ..llm.openai_compat import make_backend
+from ..memory.manager import MemoryManager
 
 STYLE = Style.from_dict({
     "inem": "#c08a2e bold", "you": "#6aa0d8 bold", "heard": "#888888 italic", "info": "#7a9a7a",
@@ -28,6 +29,7 @@ STYLE = Style.from_dict({
 })
 
 HELP = ("Perintah: /voice  /text  /mute  /unmute  /tts on|off  /standby  /status  /quit\n"
+        "Ingatan: /memory [cari]  /forget <nomor...>|all   (atau bilang \"ingat ya, ...\" / \"lupakan soal ...\")\n"
         "Shortcut: Ctrl-T ganti suara/ketik · Ctrl-G mute mic · Ctrl-X hentikan Inem bicara · Ctrl-D keluar")
 
 
@@ -36,7 +38,9 @@ class TerminalApp:
         self.cfg = cfg
         self.llm = make_backend(cfg)
         hist = expand(cfg.history.dir) if getattr(cfg.history, "save", False) else None
-        self.agent = Agent(cfg, self.llm, load_persona(cfg), history_dir=hist)
+        mem_cfg = getattr(cfg, "memory", None)
+        self.memory = MemoryManager(cfg, self.llm) if mem_cfg and getattr(mem_cfg, "enabled", False) else None
+        self.agent = Agent(cfg, self.llm, load_persona(cfg), history_dir=hist, memory=self.memory)
         self.tts = SayTTS(cfg)
         if tts is not None:
             self.tts.enabled = tts and self.tts.enabled
@@ -207,22 +211,36 @@ class TerminalApp:
         while True:
             text, src = await self.queue.get()
             try:
-                if self.agent.mode == STANDBY and not detect_wake(text).found:
+                if self.agent.mode == STANDBY and not self.agent.pending and not detect_wake(text).found:
                     if src == "text":
                         self.out(("class:dim", "  (Inem sedang standby. Panggil dulu: 'Mbak Inem')"))
                     continue  # voice in standby: dropped silently, never shown or stored
                 if src == "voice":
                     self.out(("class:heard", f"  🎤 terdengar: “{text}”"))
-                await self.process(text)
+                await self.process(text, src)
+                await self.after_turn()
             except Exception as e:  # keep the loop alive no matter what
                 self.warn(f"Ada error: {type(e).__name__}: {e}")
                 self.agent.set_busy(False)
 
-    async def process(self, text: str):
+    async def after_turn(self):
+        """Let memory pick up lasting facts from the last chat exchange; always shown on screen."""
+        new = await self.loop.run_in_executor(self.work_exec, self.agent.post_turn)
+        for m in new:
+            self.out(("class:dim", f"  🧠 Inem mengingat #{m.id}: {m.content}   (hapus: /forget {m.id})"))
+        if self.agent.correction:
+            text, self.agent.correction = self.agent.correction, None
+            await self.show_and_speak(Reply(text, "chat"))
+
+    async def show_and_speak(self, reply):
+        self.out(("class:inem", "Inem ▸ "), ("", reply.text))
+        await self.speak(reply.text)
+
+    async def process(self, text: str, source: str = "text"):
         self._hush = False
         self.agent.set_busy(True)
         self.activity = "berpikir"
-        gen = self.agent.handle(text)
+        gen = self.agent.handle(text, source)
         pending = None
         try:
             while True:
@@ -321,6 +339,32 @@ class TerminalApp:
             if not self.tts.enabled:
                 self.tts.stop()
             self.info(f"Suara Inem {'on' if self.tts.enabled else 'off'}.")
+        elif cmd in ("memory", "ingatan"):
+            if not self.memory:
+                return self.info("Fitur ingatan dimatikan (memory.enabled di config.yaml).")
+            st = self.memory.store
+            mems = st.search(" ".join(arg), 50) if arg else st.all()
+            for m in mems:
+                self.out(("class:dim", f"  #{m.id:<4}"), ("", f"{m.content}"), ("class:dim", f"   [{m.source}, {m.updated_at[:10]}]"))
+            self.info(f"{len(mems)} ingatan" + (f" cocok dengan '{' '.join(arg)}'" if arg else f" (file: {st.path})"))
+        elif cmd in ("forget", "lupakan"):
+            if not self.memory or not arg:
+                return self.info("Pakai: /forget <nomor> [nomor...]  atau  /forget all")
+            if arg[0].lower() in ("all", "semua"):
+                gen = self.agent._cmd_forget("/forget all", "semua")
+                replies = [r for r in gen if r.kind != "ack"]
+            else:
+                ids = [int(a) for a in arg if a.isdigit()]
+                found = [i for i in ids if self.memory.store.get(i)]
+                if not found:
+                    return self.info("Nomor ingatan tidak ditemukan. Lihat daftar dengan /memory.")
+                replies = [self.agent.forget_confirmation(found)]
+            for r in replies:
+                await self.show_and_speak(r)
+        elif cmd == "cancel":
+            if self.agent.pending:
+                self.agent.pending = None
+                self.info("Dibatalkan.")
         elif cmd == "standby":
             self.agent.go_standby()
             self.info("Inem STANDBY.")

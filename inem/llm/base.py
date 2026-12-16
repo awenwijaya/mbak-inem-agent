@@ -19,7 +19,7 @@ class LLMResult:
 class LLMBackend(ABC):
     @abstractmethod
     def chat(self, messages: list[dict], tools: list | None = None, max_tokens: int = 400,
-             temperature: float = 0.7) -> LLMResult:
+             temperature: float = 0.7, response_format: dict | None = None) -> LLMResult:
         """Return the assistant message. Raise LLMUnavailable if the server can't answer."""
 
     @abstractmethod

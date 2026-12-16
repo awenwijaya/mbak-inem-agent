@@ -15,6 +15,17 @@ _LOWER_OK = {"iya", "ya", "oke", "ok", "baik", "tentu", "wah", "nah", "hmm", "ha
              "inem", "ini", "itu", "boleh", "bisa", "sudah", "sekarang", "menurut", "kalau", "maaf", "siap", "nggih"}
 
 
+# The model claiming it saved/noted something (only the program saves memories).
+_SAVE_CLAIM_RE = re.compile(
+    r"\b(?:sudah|udah|telah|barusan)\s+(?:inem\s+)?(?:catat|simpan|ingat)|\binem\s+(?:catat|simpan)(?:kan|in)?\b|"
+    r"\b(?:akan|bakal)\s+(?:inem\s+)?(?:ingat|catat|simpan)|\b(?:i(?:'ve| have)?|i'll)\s+(?:noted|saved|remember(?:ed)?)\b", re.I)
+SAVE_CORRECTION = "Koreksi, Master: tadi sebenarnya belum ada yang tersimpan di ingatan Inem. Kalau perlu, bilang \"ingat ya, ...\"."
+
+
+def claims_saved(text: str) -> bool:
+    return bool(_SAVE_CLAIM_RE.search(text or ""))
+
+
 def strip_yes(text: str) -> str:
     """Remove any leading 'Yes, Master' the model wrote itself (possibly repeated)."""
     prev = None

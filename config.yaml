@@ -53,3 +53,10 @@ tts:
 history:
   save: true                   # save ACTIVE conversations (never standby) to data/history/
   dir: data/history
+
+memory:
+  enabled: true
+  db_path: data/memory.db
+  auto_extract: true           # let Inem pick up lasting facts about Master from conversation (shown on screen)
+  max_in_prompt: 40            # up to this many memories go straight into the prompt; beyond that, search
+  retrieve_k: 8

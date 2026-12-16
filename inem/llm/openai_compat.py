@@ -23,11 +23,13 @@ class OpenAICompatBackend(LLMBackend):
         self._proc = None  # llama-server we started ourselves
 
     # ---- requests -------------------------------------------------------
-    def _body(self, messages, tools, max_tokens, temperature):
+    def _body(self, messages, tools, max_tokens, temperature, response_format=None):
         body = {"model": self.model, "messages": messages, "max_tokens": max_tokens,
                 "temperature": temperature, "stream": False}
         if tools:
             body["tools"] = tools
+        if response_format:
+            body["response_format"] = response_format
         thinking = bool(getattr(self.cfg, "thinking", False))
         if self.kind in ("llamacpp", "unsloth"):
             body["chat_template_kwargs"] = {"enable_thinking": thinking}
@@ -35,10 +37,10 @@ class OpenAICompatBackend(LLMBackend):
             body["think"] = thinking
         return body
 
-    def chat(self, messages, tools=None, max_tokens=400, temperature=0.7) -> LLMResult:
+    def chat(self, messages, tools=None, max_tokens=400, temperature=0.7, response_format=None) -> LLMResult:
         try:
             r = httpx.post(f"{self.base}/v1/chat/completions", headers=self.headers,
-                           json=self._body(messages, tools, max_tokens, temperature), timeout=self.timeout)
+                           json=self._body(messages, tools, max_tokens, temperature, response_format), timeout=self.timeout)
         except httpx.HTTPError as e:
             raise LLMUnavailable(f"tidak bisa menghubungi server model ({type(e).__name__})") from e
         if r.status_code != 200:
