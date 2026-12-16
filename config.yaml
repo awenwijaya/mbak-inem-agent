@@ -1,0 +1,16 @@
+# Mbak Inem configuration
+llm:
+  backend: llamacpp            # llamacpp | unsloth | ollama  (all OpenAI-compatible)
+  host: 127.0.0.1
+  port: 8890
+  server_binary: ~/.unsloth/llama.cpp/build/bin/llama-server
+  model_path: ~/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-Q6_K_XL/Qwen4-35B-A3B-UD-Q6_K_XL-00001-of-00002.gguf
+  model_name: qwen4-35b-a3b
+  context_size: 32768          # 32K costs ~0.5 GB more than 16K (Stage 0)
+  thinking: false
+  speculative:
+    enabled: false             # Stage 0: MTP 48 t/s, DFlash 43 t/s vs 51-54 t/s off -> keep off
+    type: draft-dflash
+    draft_model: ~/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/3260a77d6f04ad2a5b227b1915b6a1d148140fad/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf
+  extra_args: []
+  idle_unload_minutes: 30
