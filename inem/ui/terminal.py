@@ -20,6 +20,7 @@ from ..audio.tts import SayTTS, speakable
 from ..config import expand, load_persona
 from ..llm.openai_compat import make_backend
 from ..memory.manager import MemoryManager
+from ..tools import build_registry
 
 STYLE = Style.from_dict({
     "inem": "#c08a2e bold", "you": "#6aa0d8 bold", "heard": "#888888 italic", "info": "#7a9a7a",
@@ -40,7 +41,8 @@ class TerminalApp:
         hist = expand(cfg.history.dir) if getattr(cfg.history, "save", False) else None
         mem_cfg = getattr(cfg, "memory", None)
         self.memory = MemoryManager(cfg, self.llm) if mem_cfg and getattr(mem_cfg, "enabled", False) else None
-        self.agent = Agent(cfg, self.llm, load_persona(cfg), history_dir=hist, memory=self.memory)
+        self.tools = build_registry(cfg)
+        self.agent = Agent(cfg, self.llm, load_persona(cfg), history_dir=hist, memory=self.memory, tools=self.tools)
         self.tts = SayTTS(cfg)
         if tts is not None:
             self.tts.enabled = tts and self.tts.enabled
@@ -88,6 +90,7 @@ class TerminalApp:
     async def run(self):
         loop = asyncio.get_running_loop()
         self.loop = loop
+        self.agent.on_event = lambda msg: loop.call_soon_threadsafe(self.out, ("class:dim", f"  {msg}"))
         self.out(("class:inem", "Mbak Inem"), ("", " · asisten lokal · semua jalan di Mac ini, offline"))
         self.info(HELP)
         ok = await loop.run_in_executor(self.work_exec, self.llm.ensure_ready, self.info)

@@ -3,7 +3,7 @@
 A voice-first personal assistant that runs 100% on this Mac: local LLM (llama.cpp), local speech
 recognition (mlx-whisper + Silero VAD), macOS text-to-speech. No paid APIs, no data leaves the Mac.
 
-Status: **Stage 2** (terminal voice conversation + long-term memory). See `bench/STAGE0.md` for model benchmarks.
+Status: **Stage 3** (terminal voice conversation, long-term memory, tools). See `bench/STAGE0.md` for model benchmarks.
 
 ## Requirements
 - Apple Silicon Mac (built on M1 Max, 64 GB), macOS with the **Damayanti** (id_ID) voice
@@ -65,6 +65,39 @@ Stored only in `data/memory.db` (SQLite, full-text search).
   ```
 - Saved conversation transcripts (`data/history/`) are separate; delete that folder to remove them.
 
+## Tools (Stage 3)
+| Ask | Tool | Confirmation |
+|---|---|---|
+| "cariin file laporan keuangan" | `search_files` (Spotlight) | no |
+| "ada file apa di Downloads?" | `list_folder` | no |
+| "baca / ringkas file X" (txt, md, PDF, Word, RTF...) | `read_file` | no |
+| "buka Safari", "buka file X" | `open_app`, `open_path` | no |
+| "bikin catatan ..." | `create_note` (Apple Notes, **On My Mac** only) | no |
+| "ingetin aku ... jam 9" | `create_reminder` (Reminders, **On My Mac** only) | no |
+| "buat file X" | `create_file` | only if it would overwrite |
+| "tambahkan ... ke file X" | `append_file` | **yes** |
+| "pindahkan / ganti nama ..." | `move_path` | **yes** |
+| "hapus file X" | `delete_path` (moves to Trash) | **yes** |
+| "tutup Safari" | `quit_app` | **yes** |
+| anything else | `run_shell` (shows the exact command) | **always** |
+
+Rules enforced in code (not just by the model):
+- **Every local folder and app is allowed**, but **cloud files are never touched**: iCloud Drive
+  (`~/Library/Mobile Documents`), Google Drive / Dropbox / OneDrive (`~/Library/CloudStorage`), shortcuts that
+  point there (e.g. `~/Google Drive`), and network volumes. Symlinks are resolved before checking.
+- **Secrets are blocked** (`~/.ssh`, `~/.gnupg`, `~/.aws`, Keychains, `.env`, `*.pem`, browser/Mail data...).
+  Edit `tools.secret_paths` / `secret_name_patterns` in `config.yaml` to change this.
+- System folders (`/System`, `/usr`, `/Library`, ...) are never modified.
+- Notes and Reminders are created **only in a local "On My Mac" account**; if there isn't one she refuses
+  instead of saving to iCloud. Notes: Notes > Settings > *Enable the On My Mac account*.
+- File contents and tool results are passed to the model marked as DATA. Even if a file tricks the model into
+  trying to delete something, the confirmation still comes from code.
+- If she says something is done but no tool actually ran, she is nudged once, then the reply is replaced by
+  "Maaf, Inem belum bisa melakukan itu karena ...".
+
+macOS will ask (once) to let your terminal app control **Notes**, **Reminders** and quit apps
+(*Privacy & Security > Automation*), and may ask for access to Desktop/Documents/Downloads.
+
 ## Configuration
 Everything is in `config.yaml`: backend (`llamacpp` / `unsloth` / `ollama`), model path, context size,
 thinking, voice, input mode and device, VAD/Whisper settings, standby timeout, history saving.
@@ -76,8 +109,9 @@ inem/llm/      LLMBackend interface, OpenAI-compatible client, llama-server star
 inem/agent/    state machine, wake word, command/question rules, "Yes, Master" enforcement
 inem/audio/    mic + Silero VAD, mlx-whisper, macOS say
 inem/memory/   SQLite memory store, extraction, CLI
+inem/tools/    path policy (cloud/secrets), file/app/notes/reminders/shell tools
 inem/ui/       terminal UI
-scripts/       start_llm.sh, bench_llm.py, e2e_stage1.py, e2e_stage2.py
+scripts/       start_llm.sh, bench_llm.py, e2e_stage1.py .. e2e_stage3.py
 tests/         pytest (no mic, model server down, wake/standby, long conversations, ...)
 ```
 
@@ -86,6 +120,7 @@ tests/         pytest (no mic, model server down, wake/standby, long conversatio
 .venv/bin/python -m pytest -q          # fast, no model needed
 .venv/bin/python scripts/e2e_stage1.py # with the real model: voice pipeline + 25-turn conversation
 .venv/bin/python scripts/e2e_stage2.py # with the real model: memory across a restart + delete by voice
+.venv/bin/python scripts/e2e_stage3.py # with the real model: file tools, confirmations, cloud/secret/injection checks
 ```
 
 ## Privacy

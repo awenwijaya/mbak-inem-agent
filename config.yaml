@@ -60,3 +60,44 @@ memory:
   auto_extract: true           # let Inem pick up lasting facts about Master from conversation (shown on screen)
   max_in_prompt: 40            # up to this many memories go straight into the prompt; beyond that, search
   retrieve_k: 8
+
+tools:
+  enabled: true
+  max_steps: 6                 # tool calls per request
+  # Master allowed every LOCAL folder and app. Cloud-stored files are always off limits:
+  allowed_roots: ["/"]
+  cloud_roots:                 # blocked (symlinks into these are resolved and blocked too)
+    - ~/Library/Mobile Documents          # iCloud Drive
+    - ~/Library/CloudStorage              # Google Drive, Dropbox, OneDrive, Box (File Provider)
+    - ~/Library/Application Support/CloudDocs
+    - ~/Library/Application Support/FileProvider
+    - ~/Library/Containers/com.apple.CloudDocs.MobileDocumentsFileProvider
+    - /Volumes/GoogleDrive
+  block_network_volumes: true  # SMB/AFP/NFS/WebDAV mounts count as "not local"
+  secret_paths:                # blocked for read and write (Master chose: block secrets)
+    - ~/.ssh
+    - ~/.gnupg
+    - ~/.aws
+    - ~/.azure
+    - ~/.kube
+    - ~/.docker
+    - ~/.config/gh
+    - ~/.config/gcloud
+    - ~/.netrc
+    - ~/.pgpass
+    - ~/Library/Keychains
+    - ~/Library/Cookies
+    - ~/Library/Application Support/Google/Chrome
+    - ~/Library/Application Support/Firefox
+    - ~/Library/Safari
+    - ~/Library/Messages
+    - ~/Library/Mail
+  secret_name_patterns: [".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", "id_ecdsa*",
+                         "*.keychain-db", "credentials.json", "Login Data", "Cookies"]
+  no_write_roots: [/System, /usr, /bin, /sbin, /private/etc, /private/var/db, /Library]   # never modified, even with confirmation
+  max_read_chars: 6000
+  notes_account_names: ["On My Mac"]       # Master chose: Apple Notes/Reminders, local account only
+  reminders_account_names: ["On My Mac"]
+  shell:
+    enabled: true              # always asks "ya, lanjut" first and shows the exact command
+    timeout_s: 30

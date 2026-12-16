@@ -5,11 +5,11 @@ from inem.llm.base import LLMBackend, LLMResult, LLMUnavailable
 
 class FakeLLM(LLMBackend):
     """Scripted model. `replies` are returned in order (last one repeats)."""
-    def __init__(self, replies=("Baik, Master.",), down=False, router=None):
+    def __init__(self, replies=("Baik, Master.",), down=False, router=None):  # replies may be LLMResult
         self.replies, self.down, self.calls, self.router = list(replies), down, [], router
 
     def chat(self, messages, tools=None, max_tokens=400, temperature=0.7, response_format=None):
-        self.calls.append(messages)
+        self.calls.append(list(messages))
         if self.down:
             raise LLMUnavailable("tidak bisa menghubungi server model (ConnectError)")
         if self.router:
@@ -18,7 +18,8 @@ class FakeLLM(LLMBackend):
                 return LLMResult(out)
         if max_tokens <= 4:  # intent fallback probe
             return LLMResult("OBROLAN")
-        return LLMResult(self.replies.pop(0) if len(self.replies) > 1 else self.replies[0])
+        r = self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+        return r if isinstance(r, LLMResult) else LLMResult(r)
 
     def health(self):
         return not self.down
