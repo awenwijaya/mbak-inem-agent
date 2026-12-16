@@ -6,3 +6,4 @@ data/
 bench/results/
 assets/avatar/generated/
 .DS_Store
+dist/

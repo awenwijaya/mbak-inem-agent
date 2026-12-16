@@ -29,6 +29,7 @@ after that everything works offline.
 .venv/bin/python -m inem --text     # start in typing mode
 .venv/bin/python -m inem --no-tts   # replies as text only
 .venv/bin/python -m inem --web      # web UI at http://127.0.0.1:8765 (opens the browser; add --no-browser to skip)
+.venv/bin/python -m inem --menubar  # menu bar app (the web UI runs too); normally started from "Mbak Inem.app"
 ```
 The model server starts automatically if it isn't running (and stops on quit). To keep it running
 between sessions instead: `scripts/start_llm.sh` in another terminal (it binds to 127.0.0.1 only).
@@ -131,6 +132,34 @@ The original picture is kept read-only in `assets/avatar/original/inem.png` and 
 Crop positions, the image path and overlay colors/timings are under `avatar:` in `config.yaml`.
 If the image is missing the script only builds the "MI" initials fallback and tells you what to do.
 
+## Menu bar app (Stage 5)
+```sh
+.venv/bin/python scripts/build_app.py            # builds dist/Mbak Inem.app
+.venv/bin/python scripts/build_app.py --install  # same, plus a copy in ~/Applications
+open "dist/Mbak Inem.app"
+```
+The app is a small native launcher that runs this project's `.venv` (rebuild it if you move the folder).
+macOS asks once for the **microphone** ("Mbak Inem" would like to access the microphone) and, the first time
+she opens/quits apps or writes Notes/Reminders, for **automation**. If you deny the mic she switches to typing
+and says why.
+
+Menu: STANDBY/ACTIVE line, mic line, model line · Ketik ke Inem… (⌘K, a small chat window) · Ya, lanjut /
+Batal (only while she waits for a confirmation) · Mute mikrofon · Mode suara · Suara Inem · Hentikan Inem
+bicara · Standby sekarang · Buka jendela chat (web) · Lihat / hapus ingatan · Istirahatkan otak sekarang ·
+Mulai saat login · Keluar.
+
+- Icon: gray face = STANDBY, color face with green dot = ACTIVE, crossed-out mic = muted or typing mode
+  ("MI" if the avatar files are missing).
+- Replies appear in a bubble under the icon (click to close); a call shows the waving picture; confirmations
+  get "Ya, lanjut" / "Batal" buttons.
+- **Model server**: started when needed; after `llm.idle_unload_minutes` (default 30) without use it is
+  stopped to free ~35 GB, and it starts again by itself when you call her (the wake reply comes at once, the
+  answer ~5–25 s later). Only a server Inem started herself is ever stopped.
+- **Start at login**: "Mulai saat login" writes `~/Library/LaunchAgents/local.mbakinem.plist` (per user, no
+  sudo); unticking removes it.
+- Only one Inem runs at a time (terminal, web or menu bar), so the mic and port are never shared.
+- Logs: `logs/menubar.log`, `logs/llm-server.log`.
+
 ## Configuration
 Everything is in `config.yaml`: backend (`llamacpp` / `unsloth` / `ollama`), model path, context size,
 thinking, voice, input mode and device, VAD/Whisper settings, standby timeout, history saving.
@@ -146,8 +175,9 @@ inem/tools/    path policy (cloud/secrets), file/app/notes/reminders/shell tools
 inem/engine.py the runtime shared by all front-ends (mic, STT, TTS, agent, events)
 inem/ui/       terminal UI
 inem/web/      localhost web UI (FastAPI + WebSocket, static page, no CDN)
+inem/menubar/  menu bar app (PyObjC), login item, menu/icon state
 assets/avatar/ original picture (read-only) + generated sizes
-scripts/       start_llm.sh, bench_llm.py, build_avatar.py, e2e_stage1.py .. e2e_stage3.py
+scripts/       start_llm.sh, bench_llm.py, build_avatar.py, build_app.py, e2e_stage1.py .. e2e_stage3.py
 tests/         pytest (no mic, model server down, wake/standby, long conversations, ...)
 ```
 

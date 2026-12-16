@@ -45,6 +45,7 @@ class Engine:
         self.muted = False
         self.activity = ""  # "" | thinking | working | speaking
         self.model_ok = False
+        self.model_state = "starting"  # ready | starting | sleeping (unloaded after idle) | down
         self.typing = False  # a front-end says Master is typing (pauses the standby timer)
         self.mic: MicListener | None = None
         self.mic_fail_reason: str | None = None
@@ -86,7 +87,7 @@ class Engine:
     def state(self) -> dict:
         return {"mode": self.agent.mode, "activity": self.activity, "input_mode": self.input_mode,
                 "muted": self.muted, "mic_open": bool(self.mic and self.mic.is_open), "tts": self.tts.enabled,
-                "pending": bool(self.agent.pending), "model_ok": self.model_ok,
+                "pending": bool(self.agent.pending), "model_ok": self.model_ok, "model_state": self.model_state,
                 "mic_fail_reason": self.mic_fail_reason, "hearing": bool(self.mic and self.mic.is_open and self.mic.in_speech)}
 
     def push_state(self, force=False):
@@ -99,8 +100,11 @@ class Engine:
     async def start(self):
         self.loop = asyncio.get_running_loop()
         self.agent.on_event = lambda msg: self.emit_threadsafe("tool", text=msg)
+        if hasattr(self.llm, "on_status"):
+            self.llm.on_status = self._model_starting
         self.push_state(force=True)
         self.model_ok = await self.loop.run_in_executor(self.work_exec, self.llm.ensure_ready, self.info)
+        self.model_state = "ready" if self.model_ok else "down"
         if self.model_ok:
             self.info("Otak Inem (model) siap.")
         else:
@@ -124,6 +128,43 @@ class Engine:
         self.llm.shutdown()
         for ex in (self.stt_exec, self.work_exec, self.tts_exec):
             ex.shutdown(wait=False, cancel_futures=True)
+
+    # ---- model server: unload when idle, wake on demand -----------------------------------
+    def _model_starting(self, text: str):  # called from worker threads
+        self.model_state = "starting"
+        self.emit_threadsafe("info", text=text)
+
+    async def wake_model(self):
+        if self.model_state == "ready" or getattr(self, "_waking", False):
+            return
+        self._waking = True
+        self.model_state = "starting"
+        self.push_state()
+        try:
+            self.model_ok = await self.loop.run_in_executor(None, self.llm.ensure_ready, self._model_starting)
+            self.model_state = "ready" if self.model_ok else "down"
+            if self.model_ok:
+                self.info("Otak Inem (model) siap.")
+        finally:
+            self._waking = False
+            self.push_state()
+
+    async def release_model(self, reason: str = "") -> bool:
+        if self.agent.busy or self.agent.pending:
+            return False
+        released = await self.loop.run_in_executor(None, self.llm.release)
+        if released:
+            self.model_ok, self.model_state = False, "sleeping"
+            self.info("Otak Inem diistirahatkan untuk menghemat memori" + (f" ({reason})" if reason else "") +
+                      "; otomatis bangun lagi saat dipanggil.")
+            self.push_state()
+        return released
+
+    async def check_idle_unload(self) -> bool:
+        mins = float(getattr(self.cfg.llm, "idle_unload_minutes", 0) or 0)
+        if mins > 0 and self.llm.owns_server and self.llm.idle_seconds() > mins * 60:
+            return await self.release_model(f"tidak dipakai {mins:g} menit")
+        return False
 
     # ---- input ---------------------------------------------------------------------
     async def submit(self, text: str, source: str = "text"):
@@ -267,6 +308,8 @@ class Engine:
                     if src != "voice":
                         self.emit("hint", text="Inem sedang standby. Panggil dulu: 'Mbak Inem'")
                     continue  # voice in standby: dropped silently, never shown or stored
+                if self.model_state in ("sleeping", "down"):
+                    asyncio.ensure_future(self.wake_model())  # load while she answers the call
                 self.emit("user", text=text, source=src)
                 await self.process(text, src)
                 await self.after_turn()
@@ -357,6 +400,11 @@ class Engine:
                     self.emit("reply", kind="chat", wave=False,
                               text="Master, mikrofon sudah terdeteksi lagi. Pilih mode suara kalau mau kembali.")
             self.model_ok = await self.loop.run_in_executor(None, self.llm.health)
+            if self.model_ok:
+                self.model_state = "ready"
+            elif self.model_state == "ready":
+                self.model_state = "down"
+            await self.check_idle_unload()
 
 
 def _safe_devices():

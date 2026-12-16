@@ -32,3 +32,15 @@ class LLMBackend(ABC):
 
     def shutdown(self) -> None:
         """Release anything this backend started."""
+
+    # ---- idle unload (only for servers this process started) ----
+    @property
+    def owns_server(self) -> bool:
+        return False
+
+    def idle_seconds(self) -> float:
+        return 0.0
+
+    def release(self) -> bool:
+        """Stop the model server we started, to free memory. It restarts on the next request."""
+        return False

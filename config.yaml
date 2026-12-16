@@ -119,3 +119,8 @@ avatar:
 web:
   port: 8765                   # always bound to 127.0.0.1
   open_browser: true
+
+menubar:
+  web: true              # also serve the web UI (127.0.0.1:web.port) from the menu bar app
+  # Start at login: toggle "Mulai saat login" in the menu (writes ~/Library/LaunchAgents/local.mbakinem.plist).
+  # The model server is started when needed and unloaded after llm.idle_unload_minutes without use.

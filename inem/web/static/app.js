@@ -192,4 +192,5 @@ document.addEventListener("keydown", (e) => {
   if (e.altKey && e.code === "KeyM") { e.preventDefault(); $("btnMute").click(); }
   if (e.altKey && e.code === "KeyT") { e.preventDefault(); $("btnMode").click(); }
 });
+if (location.hash === "#ingatan") $("memPanel").classList.remove("hidden");
 input.focus();

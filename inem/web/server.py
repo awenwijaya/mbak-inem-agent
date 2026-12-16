@@ -133,12 +133,17 @@ async def handle_client(engine, sock: WebSocket, msg: dict):
         await sock.send_json({"type": "memories", "items": [m.__dict__ for m in engine.memories(str(msg.get("q", "")))]})
 
 
-async def serve(engine, cfg, open_browser: bool | None = None):
+def make_server(engine, cfg):
+    """uvicorn server bound to 127.0.0.1 only, plus its URL."""
     import uvicorn
     port = int(getattr(getattr(cfg, "web", None), "port", 8765))
     app = create_app(engine, cfg, port)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning", ws="auto"))
-    url = f"http://127.0.0.1:{port}/"
+    return server, f"http://127.0.0.1:{port}/"
+
+
+async def serve(engine, cfg, open_browser: bool | None = None):
+    server, url = make_server(engine, cfg)
     engine.subscribe(lambda ev: print(f"[{ev['type']}] {ev.get('text', '')}") if ev["type"] in ("reply", "user", "warn") else None)
     print(f"Mbak Inem web UI: {url}  (localhost only, Ctrl-C to quit)")
     await engine.start()

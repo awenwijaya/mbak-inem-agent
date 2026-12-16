@@ -36,7 +36,9 @@ class Clock:
 
 @pytest.fixture
 def cfg():
-    return load_config()
+    c = load_config()
+    c.llm.auto_start = False  # tests must never launch the real 48 GB model
+    return c
 
 
 @pytest.fixture
