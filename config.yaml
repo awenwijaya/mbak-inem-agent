@@ -42,6 +42,7 @@ vad:
   listen_during_wake_reply: true  # keep the mic open during "Nggih, Master. Inem siap…" (her echo is removed)
   wait_for_user_s: 2.5            # don't start talking while Master is still speaking (max wait)
   join_command_s: 8               # "Mbak Inem" … pause … "buka Safari" still counts as one request
+  join_grace_s: 0.6               # after a bare "Mbak Inem", wait this long to see if Master keeps talking
 
 stt:
   model: mlx-community/whisper-large-v3-turbo

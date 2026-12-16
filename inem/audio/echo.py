@@ -10,6 +10,7 @@ import difflib
 import re
 
 _WORD = re.compile(r"[\w'’]+", re.UNICODE)
+_CALL_WORDS = {"mbak", "mba", "inem", "master", "nggih", "ya", "iya"}
 
 
 def _norm(w: str) -> str:
@@ -53,6 +54,8 @@ def strip_echo(heard: str, spoken: str) -> str:
         pieces.append(w)
         prev_end = e
     out = "".join(pieces).strip(" ,.;:-")
+    if all(_norm(w) in _CALL_WORDS for w in _WORD.findall(out)):
+        return ""  # a scrap of her cut-off voice that Whisper heard as "Mbak"/"Inem"/"Master"
     return out if len(re.sub(r"\W", "", out)) >= 2 else ""
 
 
@@ -66,7 +69,7 @@ class BargeIn:
     """
 
     def __init__(self, env: list[float], frame_s: float, t_play: float, noise: float = 0.003,
-                 ratio: float = 2.0, latency: float = 0.08, need_frames: int = 5, calib_frames: int = 8):
+                 ratio: float = 1.5, latency: float = 0.08, need_frames: int = 5, calib_frames: int = 8):
         self.env, self.frame_s, self.t_play = env, frame_s, t_play
         self.noise, self.ratio, self.latency = noise, ratio, latency
         self.need, self.calib_frames = need_frames, calib_frames
@@ -83,14 +86,16 @@ class BargeIn:
         """Feed one mic frame; True once (when Master starts talking over her)."""
         if self.fired or t < self.t_play:
             return False
+        if (t - self.t_play - self.latency) / self.frame_s >= len(self.env) - 2:
+            return False  # her sentence is over: nothing to interrupt
         exp = self.expected(t)
         if len(self.ratios) < self.calib_frames:
             if exp > 0.3:
                 self.ratios.append(rms / exp)
             if len(self.ratios) < self.calib_frames:
                 return False
-        leak = sorted(self.ratios)[len(self.ratios) // 2]
-        if prob >= 0.5 and rms > self.ratio * leak * exp + 3 * self.noise + 0.003:
+        leak = max(self.ratios)  # strongest leak seen: few false stops (tuned with timing jitter)
+        if prob >= 0.5 and rms > self.ratio * leak * max(exp, 0.15) + 3 * self.noise + 0.003:
             self.hits += 1
         else:
             self.hits = 0

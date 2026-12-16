@@ -51,6 +51,15 @@ Commands: `/voice /text /mute /unmute /tts on|off /standby /status /quit`.
 If there is no microphone, permission is denied, or speech recognition fails, she switches to typing,
 says why, and offers to go back to voice when the mic is back.
 
+### Calling her, then pausing
+You can say "Mbak Inem", wait, and then give the command:
+- if you are still talking right after the call, call + command count as one request ("Yes, Master." and do it);
+- while she says "Nggih, Master. Inem siap menerima perintah." the mic stays open: her own voice is removed
+  from what is heard, and if you talk over her she stops and listens (most reliable with headphones);
+- she never starts talking while you are still speaking (up to `vad.wait_for_user_s`), and speech that is cut
+  off when she does start is still handed to Whisper, not thrown away.
+Settings: `vad.listen_during_wake_reply`, `join_grace_s`, `join_command_s`, `wait_for_user_s` in `config.yaml`.
+
 ## Long-term memory
 Stored only in `data/memory.db` (SQLite, full-text search).
 - **Tell her:** "ingat ya, aku alergi udang" → "Yes, Master. Sudah Inem ingat: Master alergi udang."
@@ -187,6 +196,7 @@ tests/         pytest (no mic, model server down, wake/standby, long conversatio
 .venv/bin/python scripts/e2e_stage1.py # with the real model: voice pipeline + 25-turn conversation
 .venv/bin/python scripts/e2e_stage2.py # with the real model: memory across a restart + delete by voice
 .venv/bin/python scripts/e2e_stage3.py # with the real model: file tools, confirmations, cloud/secret/injection checks
+.venv/bin/python scripts/e2e_voice_timing.py [--no-echo]  # "Mbak Inem" … pause … command, real VAD+Whisper, simulated mic
 ```
 
 ## Privacy

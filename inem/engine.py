@@ -55,11 +55,13 @@ class Engine:
         self._echo: list | None = None  # [text, start, end] of the wake reply spoken with the mic still open
         self._carry: list[tuple[str, str]] = []  # inputs taken out of the queue early, processed next
         self._barge: BargeIn | None = None
+        self._barge_t: float | None = None  # capture time when Master started talking over her
         self.barged = 0  # times Master talked over the wake reply (she stopped to listen)
         v = cfg.vad
         self.listen_during_wake = bool(getattr(v, "listen_during_wake_reply", True))
         self.wait_user_s = float(getattr(v, "wait_for_user_s", 2.5))
         self.join_s = float(getattr(v, "join_command_s", 8))
+        self.join_grace_s = float(getattr(v, "join_grace_s", 0.6))
         self._hush = False
         self._subs: list[Callable[[dict], None]] = []
         self.log: collections.deque = collections.deque(maxlen=300)
@@ -305,9 +307,18 @@ class Engine:
         if self.muted or self.input_mode != "voice":
             return
         t_end = t_end or time.monotonic()
-        echo = self._echo_for(t_end - len(audio) / 16000, t_end)
+        t_start = t_end - len(audio) / 16000
+        echo = self._echo_for(t_start, t_end)
+        prompt = None
+        if echo:
+            bt = self._barge_t
+            if bt is not None and t_start < bt < t_end:
+                # Master talked over her: she stopped at bt, so keep only from just before Master began
+                audio = audio[max(0, int((bt - 0.6 - t_start) * 16000)):]
+            else:
+                prompt = echo  # helps Whisper write her part exactly, so it can be removed
         try:
-            tr = await self.loop.run_in_executor(self.stt_exec, self.stt.transcribe, audio)
+            tr = await self.loop.run_in_executor(self.stt_exec, self.stt.transcribe, audio, prompt)
         except Exception as e:
             return await self.fallback_to_text(f"pengenalan suara gagal ({type(e).__name__})")
         finally:
@@ -326,6 +337,7 @@ class Engine:
         b = self._barge
         if b is not None and b.feed(rms, prob, t):
             self.barged += 1
+            self._barge_t = t
             self.tts.stop()  # Master is talking over her: stop and listen
 
     async def _next_input(self):
@@ -333,6 +345,10 @@ class Engine:
 
     async def _join_command(self, text: str) -> str:
         """'Mbak Inem' … (pause) … 'buka Safari': if Master is already saying more, treat it as one request."""
+        t0 = time.monotonic()  # short grace: is Master already saying more?
+        while (self.queue.empty() and self.mic and self.mic.is_open and not self.mic.in_speech
+               and time.monotonic() - t0 < self.join_grace_s):
+            await asyncio.sleep(0.03)
         if not self.queue.empty():
             nxt = self.queue.get_nowait()
         elif self.mic and self.mic.is_open and self.mic.in_speech:
@@ -439,6 +455,7 @@ class Engine:
         try:
             def on_audio(env, frame):  # tts thread, right before playback starts
                 if echo and self.mic:
+                    self._barge_t = None
                     self._barge = BargeIn(env, frame, time.monotonic(), noise=self.mic.noise_rms)
                 self.emit_threadsafe("speak", envelope=env, frame=frame)
             done = await self.loop.run_in_executor(self.tts_exec, self.tts.speak, text, on_audio)

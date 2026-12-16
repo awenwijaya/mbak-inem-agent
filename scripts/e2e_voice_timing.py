@@ -84,7 +84,7 @@ class SimMic(micmod.MicListener):
         t0 = time.monotonic()
         n = 0
         while self._running:
-            self._q.put(ROOM.frame())
+            self._q.put((time.monotonic(), ROOM.frame()))
             n += 1
             time.sleep(max(0, t0 + n * FRAME / SR - time.monotonic()))
 
@@ -102,11 +102,11 @@ class SimTTS(SayTTS):
         rms = np.sqrt((audio[: len(audio) // n * n].reshape(-1, n) ** 2).mean(axis=1))
         if on_audio:
             on_audio([float(v / (rms.max() or 1)) for v in rms], 0.05)
-        played = 0
-        while played < len(audio) and not self.interrupted:  # play in 20 ms chunks so stop() cuts it off
+        played, t0 = 0, time.monotonic()
+        while played < len(audio) and not self.interrupted:  # 20 ms chunks on a fixed clock (like afplay)
             ROOM.add_echo(audio[played:played + 320])
             played += 320
-            time.sleep(0.02)
+            time.sleep(max(0, t0 + played / SR - time.monotonic()))
         return not self.interrupted
 
     def stop(self):
@@ -133,6 +133,20 @@ def run_case(pause: float, echo: bool, baseline: bool) -> tuple[bool, list[str]]
     eng.stt = SHARED_STT
     eng.stt_ready = True
     log: list[str] = []
+    if DEBUG:
+        orig_tr, orig_lvl = SHARED_STT.transcribe, eng._on_level
+        T0 = time.monotonic()
+        def tr(audio, prompt=None):
+            r = orig_tr(audio, prompt)
+            log.append(f"[raw {time.monotonic() - T0:.1f}s len {len(audio) / SR:.1f}s: {r.text!r}]")
+            return r
+        eng.stt = type("S", (), {"transcribe": staticmethod(tr), "warmup": lambda self: None})()
+        def lvl(rms, prob, t):
+            before = eng.barged
+            orig_lvl(rms, prob, t)
+            if eng.barged != before:
+                log.append(f"[barge at {t - T0:.2f}s]")
+        eng._on_level = lvl
     eng.subscribe(lambda ev: log.append(f"{ev['type']}: {ev.get('text')}") if ev["type"] in ("user", "reply") else None)
 
     async def main():
@@ -151,6 +165,7 @@ def run_case(pause: float, echo: bool, baseline: bool) -> tuple[bool, list[str]]
 
 
 SHARED_STT = None
+DEBUG = "--debug" in sys.argv
 
 
 def main():
@@ -159,6 +174,7 @@ def main():
     ap.add_argument("--pauses", type=float, nargs="+", default=[0.4, 1.0, 2.0, 3.5, 6.0])
     ap.add_argument("--no-echo", action="store_true")
     ap.add_argument("--baseline", action="store_true")
+    ap.add_argument("--debug", action="store_true")
     a = ap.parse_args()
     from inem.audio.stt import WhisperSTT
     SHARED_STT = WhisperSTT(load_config())

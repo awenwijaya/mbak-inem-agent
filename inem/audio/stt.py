@@ -28,10 +28,10 @@ class WhisperSTT:
     def warmup(self):
         self.transcribe(np.zeros(16000, dtype=np.float32))
 
-    def transcribe(self, audio: np.ndarray) -> Transcript:
+    def transcribe(self, audio: np.ndarray, prompt: str | None = None) -> Transcript:
         import mlx_whisper
         r = mlx_whisper.transcribe(audio.astype(np.float32), path_or_hf_repo=self.model, language=self.language,
-                                   initial_prompt=self.prompt, condition_on_previous_text=False, verbose=None,
+                                   initial_prompt=prompt or self.prompt, condition_on_previous_text=False, verbose=None,
                                    temperature=(0.0, 0.2, 0.4))
         segs = r.get("segments") or []
         nsp = max((s.get("no_speech_prob", 0) for s in segs), default=1.0)

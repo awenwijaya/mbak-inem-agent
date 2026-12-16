@@ -118,18 +118,19 @@ class MicListener:
     # ---- audio thread ------------------------------------------------------
     def _callback(self, indata, frames, t, status):
         try:
-            self._q.put_nowait(indata[:, 0].copy())
+            self._q.put_nowait((time.monotonic(), indata[:, 0].copy()))  # stamped at capture time
         except queue.Full:
             pass
 
     def _loop(self):
         while self._running:
             try:
-                frame = self._q.get(timeout=0.5)
+                item = self._q.get(timeout=0.5)
             except queue.Empty:
                 if self._running and time.monotonic() - self._started_at > 3 and not self._nonzero_seen:
                     self._fail("mikrofon tidak mengirim suara sama sekali")
                 continue
+            t_cap, frame = item if isinstance(item, tuple) else (time.monotonic(), item)
             if not self._nonzero_seen:
                 if np.any(frame != 0.0):
                     self._nonzero_seen = True
@@ -149,7 +150,7 @@ class MicListener:
             prob = self.vad(frame)
             rms = float(np.sqrt(np.mean(frame * frame)))
             if self._listen_through and self.on_level:
-                self.on_level(rms, prob, time.monotonic())
+                self.on_level(rms, prob, t_cap)
             elif not self.seg.in_speech and prob < 0.3:
                 self.noise_rms = 0.95 * self.noise_rms + 0.05 * rms
             utt = self.seg.feed(frame, prob)
