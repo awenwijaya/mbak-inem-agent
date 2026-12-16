@@ -17,6 +17,7 @@ from .agent.core import ACTIVE, STANDBY, Agent, Reply
 from .agent.wake import detect_wake
 from .audio.mic import MicListener, MicUnavailable, input_devices
 from .audio.stt import WhisperSTT, is_garbage
+from .audio.echo import BargeIn, strip_echo
 from .audio.tts import SayTTS, speakable
 from .config import expand, load_persona
 from .llm.openai_compat import make_backend
@@ -51,6 +52,14 @@ class Engine:
         self.mic_fail_reason: str | None = None
         self._mic_offer_done = False
         self._recent_spoken: list[str] = []
+        self._echo: list | None = None  # [text, start, end] of the wake reply spoken with the mic still open
+        self._carry: list[tuple[str, str]] = []  # inputs taken out of the queue early, processed next
+        self._barge: BargeIn | None = None
+        self.barged = 0  # times Master talked over the wake reply (she stopped to listen)
+        v = cfg.vad
+        self.listen_during_wake = bool(getattr(v, "listen_during_wake_reply", True))
+        self.wait_user_s = float(getattr(v, "wait_for_user_s", 2.5))
+        self.join_s = float(getattr(v, "join_command_s", 8))
         self._hush = False
         self._subs: list[Callable[[dict], None]] = []
         self.log: collections.deque = collections.deque(maxlen=300)
@@ -187,9 +196,11 @@ class Engine:
             if self.mic is None:
                 self.mic = MicListener(
                     self.cfg,
-                    on_utterance=lambda a: loop.call_soon_threadsafe(self._spawn, self.on_utterance(a)),
+                    on_utterance=lambda a: loop.call_soon_threadsafe(
+                        self._spawn, self.on_utterance(a, time.monotonic())),
                     on_error=lambda r: loop.call_soon_threadsafe(self._spawn, self.fallback_to_text(r)),
                     on_speech_start=lambda: loop.call_soon_threadsafe(self.agent.touch))
+                self.mic.on_level = self._on_level
             if not self.muted and not self.mic.is_open:
                 self.mic.start()
         except MicUnavailable as e:
@@ -282,18 +293,65 @@ class Engine:
     def _spawn(self, coro):
         asyncio.ensure_future(coro)
 
-    async def on_utterance(self, audio):
+    def _echo_for(self, t_start: float, t_end: float) -> str | None:
+        """Inem's wake reply text if this utterance overlaps the time she was saying it."""
+        e = self._echo
+        if not e:
+            return None
+        end = (e[2] if e[2] is not None else float("inf")) + 0.8  # room reverb + VAD end padding
+        return e[0] if t_start < end and t_end > e[1] else None
+
+    async def on_utterance(self, audio, t_end: float | None = None):
         if self.muted or self.input_mode != "voice":
             return
+        t_end = t_end or time.monotonic()
+        echo = self._echo_for(t_end - len(audio) / 16000, t_end)
         try:
             tr = await self.loop.run_in_executor(self.stt_exec, self.stt.transcribe, audio)
         except Exception as e:
             return await self.fallback_to_text(f"pengenalan suara gagal ({type(e).__name__})")
         finally:
             del audio  # standby audio is never kept
-        if is_garbage(tr) or self._is_echo(tr.text):
+        if echo:  # heard while she said the wake reply: keep only Master's words
+            tr.text = strip_echo(tr.text, echo)
+            if not tr.text:
+                return
+        elif is_garbage(tr):
+            return
+        if self._is_echo(tr.text):
             return
         await self.queue.put((tr.text, "voice"))
+
+    def _on_level(self, rms: float, prob: float, t: float):  # mic thread, only while listening through her reply
+        b = self._barge
+        if b is not None and b.feed(rms, prob, t):
+            self.barged += 1
+            self.tts.stop()  # Master is talking over her: stop and listen
+
+    async def _next_input(self):
+        return self._carry.pop(0) if self._carry else await self.queue.get()
+
+    async def _join_command(self, text: str) -> str:
+        """'Mbak Inem' … (pause) … 'buka Safari': if Master is already saying more, treat it as one request."""
+        if not self.queue.empty():
+            nxt = self.queue.get_nowait()
+        elif self.mic and self.mic.is_open and self.mic.in_speech:
+            try:
+                nxt = await asyncio.wait_for(self.queue.get(), self.join_s)
+            except asyncio.TimeoutError:
+                return text
+        else:
+            return text
+        if nxt[1] != "voice" or detect_wake(nxt[0]).found:
+            self._carry.append(nxt)
+            return text
+        return f"{text.rstrip(' .!?,')}, {nxt[0]}"
+
+    async def _wait_user_done(self):
+        """Don't start talking while Master is still speaking (briefly; the mic hands over what it has anyway)."""
+        t0 = time.monotonic()
+        while self.mic and self.mic.is_open and self.mic.in_speech and time.monotonic() - t0 < self.wait_user_s:
+            await asyncio.sleep(0.05)
 
     def _is_echo(self, text: str) -> bool:
         norm = lambda s: re.sub(r"\W+", " ", s.lower()).strip()
@@ -302,12 +360,15 @@ class Engine:
 
     async def worker(self):
         while True:
-            text, src = await self.queue.get()
+            text, src = await self._next_input()
             try:
-                if self.agent.mode == STANDBY and not self.agent.pending and not detect_wake(text).found:
+                wake = detect_wake(text)
+                if self.agent.mode == STANDBY and not self.agent.pending and not wake.found:
                     if src != "voice":
                         self.emit("hint", text="Inem sedang standby. Panggil dulu: 'Mbak Inem'")
                     continue  # voice in standby: dropped silently, never shown or stored
+                if src == "voice" and wake.found and not wake.remainder and not self.agent.pending:
+                    text = await self._join_command(text)
                 if self.model_state in ("sleeping", "down"):
                     asyncio.ensure_future(self.wake_model())  # load while she answers the call
                 self.emit("user", text=text, source=src)
@@ -351,7 +412,7 @@ class Engine:
                     self.activity = "working"
                 else:
                     pending = None
-                    await self.speak(reply.text)
+                    await self.speak(reply.text, listen=reply.kind == "wake" and source == "voice")
                 self.push_state()
             if pending:
                 await pending
@@ -360,23 +421,35 @@ class Engine:
             self.agent.set_busy(False)
             self.push_state()
 
-    async def speak(self, text: str):
+    async def speak(self, text: str, listen: bool = False):
+        """Say it. listen=True (wake reply) keeps the mic open so a command said right away isn't lost."""
         if not self.tts.enabled or self._hush:
             return
+        await self._wait_user_done()
         self._recent_spoken = (self._recent_spoken + [speakable(text)])[-4:]
         prev = self.activity
         self.activity = "speaking"
         self.push_state()
+        listen = listen and self.listen_during_wake and bool(self.mic and self.mic.is_open)
+        echo = [speakable(text), time.monotonic(), None] if listen else None
+        if echo:
+            self._echo = echo
         if self.mic:
-            self.mic.set_speaking(True)
+            self.mic.set_speaking(True, listen=listen)
         try:
-            on_audio = lambda env, frame: self.emit_threadsafe("speak", envelope=env, frame=frame)
+            def on_audio(env, frame):  # tts thread, right before playback starts
+                if echo and self.mic:
+                    self._barge = BargeIn(env, frame, time.monotonic(), noise=self.mic.noise_rms)
+                self.emit_threadsafe("speak", envelope=env, frame=frame)
             done = await self.loop.run_in_executor(self.tts_exec, self.tts.speak, text, on_audio)
             if not done and self.tts.interrupted:
                 self._hush = True
         finally:
             if self.mic:
                 self.mic.set_speaking(False)
+            if echo:
+                echo[2] = time.monotonic()
+                self._barge = None
             self.activity = prev if prev != "speaking" else ""
             self.emit("speak_end")
             self.push_state()

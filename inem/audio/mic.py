@@ -53,6 +53,10 @@ class MicListener:
         self._thread = None
         self._running = False
         self._speaking = False
+        self._listen_through = False  # mic stays open while Inem speaks (wake reply), echo removed later
+        self._flush_req = False
+        self.on_level = None  # (rms, speech_prob, time) while listening through Inem's speech (barge-in)
+        self.noise_rms = 0.003
         self._gate_until = 0.0
         self._nonzero_seen = False
         self._started_at = 0.0
@@ -93,13 +97,23 @@ class MicListener:
             self._stream = None
         self.seg.reset()
 
-    def set_speaking(self, speaking: bool):
-        """Gate the mic while Inem talks, plus a short tail afterwards."""
-        self._speaking = speaking
+    def set_speaking(self, speaking: bool, listen: bool = False):
+        """Gate the mic while Inem talks, plus a short tail afterwards.
+
+        listen=True keeps listening (used for the short wake reply); the caller strips her echo from what is heard.
+        Speech Master was in the middle of is never thrown away: it is handed over as an utterance first.
+        """
         if speaking:
-            self.seg.reset()
+            self._listen_through = listen
+            if not listen:
+                self._flush_req = True
+            self._speaking = not listen
         else:
-            self._gate_until = time.monotonic() + self.tail_s
+            if self._listen_through:
+                self._listen_through = False
+            else:
+                self._gate_until = time.monotonic() + self.tail_s
+            self._speaking = False
 
     # ---- audio thread ------------------------------------------------------
     def _callback(self, indata, frames, t, status):
@@ -124,10 +138,21 @@ class MicListener:
                     self._fail("izin mikrofon sepertinya ditolak (macOS hanya mengirim hening). Aktifkan di "
                                "System Settings > Privacy & Security > Microphone untuk aplikasi terminal ini")
                     return
+            if self._flush_req:
+                self._flush_req = False
+                utt = self.seg.flush()
+                if utt is not None:
+                    self.on_utterance(utt)
             if self._speaking or time.monotonic() < self._gate_until:
                 continue
             was = self.seg.in_speech
-            utt = self.seg.feed(frame, self.vad(frame))
+            prob = self.vad(frame)
+            rms = float(np.sqrt(np.mean(frame * frame)))
+            if self._listen_through and self.on_level:
+                self.on_level(rms, prob, time.monotonic())
+            elif not self.seg.in_speech and prob < 0.3:
+                self.noise_rms = 0.95 * self.noise_rms + 0.05 * rms
+            utt = self.seg.feed(frame, prob)
             if not was and self.seg.in_speech and self.on_speech_start:
                 self.on_speech_start()
             if utt is not None:

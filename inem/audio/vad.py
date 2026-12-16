@@ -46,6 +46,15 @@ class Segmenter:
         self.voiced = 0
         self.silence = 0
 
+    def flush(self) -> np.ndarray | None:
+        """End the current utterance now and hand it over (instead of throwing it away)."""
+        if not self.in_speech:
+            self.reset()
+            return None
+        audio, enough = np.concatenate(self.buf), self.voiced >= self.min_frames
+        self.reset()
+        return audio if enough else None
+
     def feed(self, frame: np.ndarray, prob: float) -> np.ndarray | None:
         if not self.in_speech:
             self.pre = (self.pre + [frame])[-self.pre_frames:]

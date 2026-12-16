@@ -39,11 +39,14 @@ vad:
   end_silence_ms: 700
   max_utterance_s: 15
   tail_after_speaking_ms: 500  # ignore mic this long after Inem stops talking
+  listen_during_wake_reply: true  # keep the mic open during "Nggih, Master. Inem siap…" (her echo is removed)
+  wait_for_user_s: 2.5            # don't start talking while Master is still speaking (max wait)
+  join_command_s: 8               # "Mbak Inem" … pause … "buka Safari" still counts as one request
 
 stt:
   model: mlx-community/whisper-large-v3-turbo
   language: id
-  initial_prompt: "Mbak Inem, Master."
+  initial_prompt: "Mbak Inem."  # no "Master" here: Whisper started inventing it
 
 tts:
   enabled: true
