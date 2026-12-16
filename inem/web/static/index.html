@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mbak Inem</title>
+<link rel="icon" href="/avatar/face_64.png">
+<link rel="stylesheet" href="/static/style.css">
+<script id="boot" type="application/json">__BOOT__</script>
+</head>
+<body>
+<header>
+  <div class="avatar big" id="avatar" data-state="standby">
+    <img id="avatarImg" src="/avatar/header.png" alt="Mbak Inem">
+    <div class="initials">MI</div>
+    <div class="ring"></div>
+    <div class="dot" title="Standby"></div>
+    <div class="micoff" title="Mic mati">
+      <svg viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none"/><line x1="4" y1="4" x2="20" y2="20" class="slash"/></svg>
+    </div>
+  </div>
+  <div class="title">
+    <h1>Mbak Inem</h1>
+    <div id="status">Menyambung…</div>
+    <div id="indicators">
+      <span id="micInd" class="pill">mic off</span>
+      <span id="modelInd" class="pill warn hidden">model belum siap</span>
+    </div>
+  </div>
+  <nav class="controls">
+    <button id="btnMode" title="Alt+T">⌨ Ketik</button>
+    <button id="btnMute" title="Alt+M">🔇 Mute</button>
+    <button id="btnTts">🔊 Suara on</button>
+    <button id="btnStop" title="Esc">⏹ Diam</button>
+    <button id="btnStandby">💤 Standby</button>
+    <button id="btnMem">🧠 Ingatan</button>
+  </nav>
+</header>
+
+<main>
+  <section id="chat" aria-live="polite"></section>
+  <aside id="memPanel" class="hidden">
+    <h2>Ingatan Inem</h2>
+    <input id="memSearch" placeholder="Cari ingatan…">
+    <ul id="memList"></ul>
+    <button id="memAll" class="danger">Hapus semua…</button>
+    <p class="note">Menghapus selalu minta konfirmasi Inem dulu.</p>
+  </aside>
+</main>
+
+<footer>
+  <input id="input" autocomplete="off" placeholder="Ketik ke Inem… (Enter untuk kirim)">
+  <button id="send">Kirim</button>
+</footer>
+
+<div id="wave" class="hidden">
+  <div class="wavecard">
+    <img src="/avatar/wave.jpg" alt="Mbak Inem melambai">
+    <p>Nggih, Master. Inem siap menerima perintah.</p>
+  </div>
+</div>
+<script src="/static/app.js"></script>
+</body>
+</html>

@@ -20,7 +20,9 @@ def test_wake_with_command(text, rest):
     assert w.found and w.remainder == rest
 
 
-@pytest.mark.parametrize("text", ["Inem", "mbak tolong", "cukup inem", "Hari ini panas banget", "Bu Inem", "mbak ina"])
+@pytest.mark.parametrize("text", ["Inem", "mbak tolong", "cukup inem", "Hari ini panas banget", "Bu Inem", "mbak ina",
+                                  "ada file apa di ~/Documents/Projects/mbak-inem/scripts?", "buka mbak-inem.txt",
+                                  "cek folder mbak_inem", "/Users/awen/mbakinem"])
 def test_not_wake(text):
     assert not detect_wake(text).found
 

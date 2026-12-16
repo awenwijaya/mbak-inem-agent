@@ -101,3 +101,21 @@ tools:
   shell:
     enabled: true              # always asks "ya, lanjut" first and shows the exact command
     timeout_s: 30
+
+avatar:
+  path: assets/avatar/inem.png            # Master's image (never edited; original kept in assets/avatar/original/)
+  generated_dir: assets/avatar/generated  # rebuilt by scripts/build_avatar.py
+  # crop circles as fractions of the image size (center x, center y, radius)
+  face: {cx: 0.532, cy: 0.315, r: 0.18}  # menu bar + app icon
+  bust: {cx: 0.525, cy: 0.385, r: 0.29}   # chat / reply avatar
+  header: {cx: 0.51, cy: 0.40, r: 0.40}   # web header
+  overlays:                               # state overlays drawn ON TOP of the same image (face never changed)
+    standby_filter: "grayscale(1) brightness(0.85)"
+    ring_color: "#c9a227"                 # gold, from the kebaya
+    thinking_color: "#8e2b3a"             # burgundy
+    pulse_seconds: 2.2
+    wave_seconds: 2.5                     # how long the waving image shows after "Mbak Inem"
+
+web:
+  port: 8765                   # always bound to 127.0.0.1
+  open_browser: true

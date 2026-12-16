@@ -12,7 +12,10 @@ _YES_RE = re.compile(r"^\s*[\"'“]?\s*(?:yes|yess|iya|ya)\s*[,!.]?\s*(?:master|
 _ADDRESS_RE = re.compile(r"\b(?:master|your\s+highness)\b", re.I)
 # first words that read fine in lower case after "Master, "
 _LOWER_OK = {"iya", "ya", "oke", "ok", "baik", "tentu", "wah", "nah", "hmm", "halo", "hai", "sama-sama", "sip",
-             "ini", "itu", "boleh", "bisa", "sudah", "sekarang", "menurut", "kalau", "maaf", "siap", "nggih"}
+             "ini", "itu", "boleh", "bisa", "sudah", "sekarang", "menurut", "kalau", "maaf", "siap", "nggih",
+             "ada", "ternyata", "semua", "isinya", "hasilnya", "totalnya", "jumlahnya", "hari", "besok", "tadi",
+             "mungkin", "sepertinya", "tidak", "belum", "terima", "selamat", "berikut", "di", "dari", "untuk",
+             "yang", "saat", "jadi", "silakan", "monggo", "coba", "cuma", "hanya", "file", "folder"}
 
 
 # The model claiming it saved/noted something (only the program saves memories).

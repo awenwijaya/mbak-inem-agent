@@ -19,12 +19,17 @@ def test_no_microphone_raises(monkeypatch):
 
 
 def test_no_microphone_falls_back_to_text(cfg, monkeypatch):
-    from inem.ui import terminal
+    from inem.engine import Engine
+    from conftest import FakeLLM
     monkeypatch.setattr(micmod, "input_devices", lambda: [])
-    app = terminal.TerminalApp(cfg, mode="voice", tts=False)
-    app.stt_ready = True  # skip Whisper load
-    asyncio.run(app.enable_voice())
-    assert app.input_mode == "text" and "tidak ada mikrofon" in app.mic_fail_reason
+    eng = Engine(cfg, mode="voice", tts=False, llm=FakeLLM())
+    eng.stt_ready = True  # skip Whisper load
+    events = []
+    eng.subscribe(events.append)
+    asyncio.run(eng.enable_voice())
+    assert eng.input_mode == "text" and "tidak ada mikrofon" in eng.mic_fail_reason
+    said = [e["text"] for e in events if e["type"] == "reply"]
+    assert said and said[0].startswith("Master, Inem pindah ke mode ketik karena tidak ada mikrofon")
 
 
 def test_permission_denied_silence_detected(cfg):

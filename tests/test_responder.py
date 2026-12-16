@@ -38,3 +38,9 @@ def test_failure_wording_is_normalized():
 
 def test_name_inem_keeps_capital():
     assert R.ensure_address("Inem akan menjalankan perintah shell: df -h.").startswith("Master, Inem akan")
+
+
+def test_address_prefix_lowercases_common_starters():
+    from inem.agent.responder import ensure_address
+    assert ensure_address("Ada 6 file di sana.") == "Master, ada 6 file di sana."
+    assert ensure_address("Jakarta sedang hujan.") == "Master, Jakarta sedang hujan."
