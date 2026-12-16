@@ -1,0 +1,39 @@
+import pytest
+from inem.config import load_config
+from inem.llm.base import LLMBackend, LLMResult, LLMUnavailable
+
+
+class FakeLLM(LLMBackend):
+    """Scripted model. `replies` are returned in order (last one repeats)."""
+    def __init__(self, replies=("Baik, Master.",), down=False):
+        self.replies, self.down, self.calls = list(replies), down, []
+
+    def chat(self, messages, tools=None, max_tokens=400, temperature=0.7):
+        self.calls.append(messages)
+        if self.down:
+            raise LLMUnavailable("tidak bisa menghubungi server model (ConnectError)")
+        if max_tokens <= 4:  # intent fallback probe
+            return LLMResult("OBROLAN")
+        return LLMResult(self.replies.pop(0) if len(self.replies) > 1 else self.replies[0])
+
+    def health(self):
+        return not self.down
+
+
+class Clock:
+    def __init__(self):
+        self.t = 1000.0
+    def __call__(self):
+        return self.t
+    def advance(self, s):
+        self.t += s
+
+
+@pytest.fixture
+def cfg():
+    return load_config()
+
+
+@pytest.fixture
+def clock():
+    return Clock()

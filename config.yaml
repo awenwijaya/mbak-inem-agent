@@ -14,3 +14,42 @@ llm:
     draft_model: ~/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/3260a77d6f04ad2a5b227b1915b6a1d148140fad/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf
   extra_args: []
   idle_unload_minutes: 30
+  auto_start: true             # start llama-server if it is not running
+  stop_on_exit: true           # stop it again on quit (only if Inem started it)
+  api_key: ""                  # only for backends that need one (e.g. Unsloth Studio)
+  request_timeout_s: 120
+
+persona_file: persona.md
+
+agent:
+  wake_phrase: "Mbak Inem"
+  standby_timeout_s: 30        # ACTIVE -> STANDBY after this much idle listening time
+  llm_intent_fallback: true    # ask the model when rules can't tell command from question
+  max_reply_tokens: 400
+  history_max_turns: 40        # user+assistant pairs kept in the prompt
+
+input:
+  default_mode: voice          # voice | text
+  device: "MacBook Pro Microphone"   # name substring, or null for the system default
+
+vad:
+  model_path: data/models/silero_vad.onnx
+  threshold: 0.5
+  min_speech_ms: 250
+  end_silence_ms: 700
+  max_utterance_s: 15
+  tail_after_speaking_ms: 500  # ignore mic this long after Inem stops talking
+
+stt:
+  model: mlx-community/whisper-large-v3-turbo
+  language: id
+  initial_prompt: "Mbak Inem, Master."
+
+tts:
+  enabled: true
+  voice: Damayanti
+  rate: 190
+
+history:
+  save: true                   # save ACTIVE conversations (never standby) to data/history/
+  dir: data/history
