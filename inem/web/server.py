@@ -129,6 +129,12 @@ async def handle_client(engine, sock: WebSocket, msg: dict):
     elif t == "forget":
         ids = msg.get("ids")
         await engine.forget("all" if ids == "all" else [int(i) for i in ids or [] if str(i).isdigit()])
+    elif t == "enroll":
+        await engine.start_enrollment()
+    elif t == "enroll_cancel":
+        await engine.cancel_enrollment()
+    elif t == "forget_voice":
+        await engine.forget_voice()
     elif t == "memories":
         await sock.send_json({"type": "memories", "items": [m.__dict__ for m in engine.memories(str(msg.get("q", "")))]})
 

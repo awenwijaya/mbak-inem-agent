@@ -1,9 +1,25 @@
 # Mbak Inem
 
-A voice-first personal assistant that runs 100% on this Mac: local LLM (llama.cpp), local speech
-recognition (mlx-whisper + Silero VAD), macOS text-to-speech. No paid APIs, no data leaves the Mac.
+A voice-first personal assistant that runs **100% on your Mac**: a local LLM (llama.cpp), local speech
+recognition (mlx-whisper + Silero VAD), local speaker verification (sherpa-onnx) and macOS text-to-speech.
+No paid APIs, no cloud services: nothing leaves the Mac (the only exception is the optional
+"delegate to Claude Code" tool, which always asks first).
 
-Status: **Stage 3** (terminal voice conversation, long-term memory, tools). See `bench/STAGE0.md` for model benchmarks.
+She speaks Indonesian, answers to "Mbak Inem" / "Inem", and calls you "Master".
+
+## Features
+- **Voice conversation** with a wake word, STANDBY/ACTIVE states, barge-in, and typing as a fallback
+- **Only your voice**: enroll once and other people, the TV and her own voice are ignored
+- **Follows the macOS input device** live (e.g. AirPods on/off)
+- **Long-term memory** in local SQLite, with automatic fact extraction and voice-confirmed deletion
+- **Tools**: files (Spotlight search, read PDF/Word/text), apps, Apple Notes/Reminders (On My Mac only),
+  spoken reminders, Obsidian tasks, small code edits, shell commands; destructive actions always need confirmation
+- **Safety rules in code**: cloud folders and secrets are never touched, confirmations come from code, and she
+  can't claim a tool ran when it didn't
+- **Three front-ends** sharing one runtime: terminal, localhost web UI with an animated avatar, and a menu bar app
+
+Status: Stages 0–5 done (model + benchmark, terminal voice, memory, tools, web UI, menu bar app), plus voice ID,
+mic following, spoken reminders, Obsidian tasks and code tools. See `bench/STAGE0.md` for model benchmarks.
 
 ## Requirements
 - Apple Silicon Mac (built on M1 Max, 64 GB), macOS with the **Damayanti** (id_ID) voice
@@ -16,10 +32,15 @@ Status: **Stage 3** (terminal voice conversation, long-term memory, tools). See 
 cd mbak-inem
 uv python install 3.12
 uv venv --python 3.12 .venv
-uv pip install --python .venv/bin/python numpy pyyaml httpx psutil mlx mlx-whisper onnxruntime sounddevice prompt_toolkit pytest
+uv pip install --python .venv/bin/python numpy pyyaml httpx psutil mlx mlx-whisper onnxruntime sounddevice \
+    prompt_toolkit sherpa-onnx pypdf fastapi uvicorn websockets pyobjc-core pyobjc-framework-cocoa pytest
 mkdir -p data/models
 curl -L -o data/models/silero_vad.onnx https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx
+curl -L -o data/models/speaker_resnet34_LM.onnx \
+    https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx
+.venv/bin/python scripts/build_avatar.py   # needs your own picture at assets/avatar/original/inem.png
 ```
+`data/`, `logs/` and `dist/` are git-ignored: memory, reminders, voiceprints, history and models stay on your Mac.
 The first voice start downloads `mlx-community/whisper-large-v3-turbo` (~1.6 GB) into the Hugging Face cache;
 after that everything works offline.
 
@@ -39,10 +60,11 @@ The first time you use voice, macOS asks to allow the **terminal app** to use th
 ### How to talk to her
 | You | Inem |
 |---|---|
-| "Mbak Inem" | "Nggih, Master. Inem siap menerima perintah." → ACTIVE |
-| "Mbak Inem, buka Safari" | "Yes, Master." then the result |
+| "Mbak Inem" or "Inem" | "Yes Master, ada yang bisa Inem bantu?" → ACTIVE |
+| "Mbak Inem, buka Safari" / "Inem buka Google Chrome" | "Yes, Master." then the result |
 | follow-ups while ACTIVE | no need to call her again |
 | "cukup, Inem" or 30 s idle | back to STANDBY |
+| something odd she can't make sense of ("asdfgh", random words) | "Maaf Master, Inem tidak mengerti maksud Master apa." (fixed wording, set in code; a real clarifying question is still allowed) |
 | anything else in STANDBY | ignored (standby audio is never saved or shown) |
 
 Shortcuts: **Ctrl-T** voice/typing · **Ctrl-G** mute mic · **Ctrl-X** stop her talking · **Ctrl-D** quit.
@@ -54,11 +76,35 @@ says why, and offers to go back to voice when the mic is back.
 ### Calling her, then pausing
 You can say "Mbak Inem", wait, and then give the command:
 - if you are still talking right after the call, call + command count as one request ("Yes, Master." and do it);
-- while she says "Nggih, Master. Inem siap menerima perintah." the mic stays open: her own voice is removed
+- while she says "Yes Master, ada yang bisa Inem bantu?" the mic stays open: her own voice is removed
   from what is heard, and if you talk over her she stops and listens (most reliable with headphones);
 - she never starts talking while you are still speaking (up to `vad.wait_for_user_s`), and speech that is cut
   off when she does start is still handed to Whisper, not thrown away.
 Settings: `vad.listen_during_wake_reply`, `join_grace_s`, `join_command_s`, `wait_for_user_s` in `config.yaml`.
+
+A bare "Inem" wakes her when you address her (start or end of the sentence: "Inem, buka Chrome",
+"buka Chrome, Inem"), not when someone mentions her mid-sentence ("tadi Inem bilang ...").
+
+### Which microphone
+She uses **the mic macOS is using** (`input.device: system`) and switches live: put on AirPods and macOS
+switches its input → within ~2 s Inem listens through the AirPods; take them off → back to the MacBook mic. She
+waits for a quiet moment (nobody talking) before switching, and shows "🎤 Mic pindah: … → …". Choose the mic in
+Control Center > Sound or System Settings > Sound > Input. To always use one mic, set `input.device` to part of its
+name (e.g. `"MacBook Pro Microphone"`).
+Note: while a Bluetooth headset's mic is open, macOS plays its audio in lower "call" quality; that's macOS.
+
+### Only Master's voice (ignore other people, TV, noise)
+Teach her your voice once: `/enroll` (terminal), "🎙 Kenali suara" (web) or "Kenali suara Master…" (menu bar),
+then read the 5 sentences she asks for. After that:
+- other people's voices, a TV or radio, and her own voice from the speakers are ignored;
+- sounds that are too quiet or far away (`speaker.min_level_db`, `max_below_master_db`) are ignored;
+- short noises (clicks, coughs) are dropped by stricter speech detection (`vad.threshold`, `min_speech_ms`).
+Only 256 numbers are stored (`data/voiceprint.npz`), never the recording. `/enroll lupa` forgets it,
+`/enroll batal` cancels. If she ignores you, lower `speaker.threshold`; if others get through, raise it.
+The model (`data/models/speaker_resnet34_LM.onnx`, WeSpeaker ResNet34 via sherpa-onnx) runs locally.
+**One voiceprint per mic:** AirPods sound different from the MacBook mic. If she ignores you on AirPods, do
+"Kenali suara Master" once while wearing them; the MacBook voiceprint is kept, and either one may match.
+On a mic without its own voiceprint, the loudness rule (`max_below_master_db`) is skipped.
 
 ## Long-term memory
 Stored only in `data/memory.db` (SQLite, full-text search).
@@ -84,7 +130,15 @@ Stored only in `data/memory.db` (SQLite, full-text search).
 | "baca / ringkas file X" (txt, md, PDF, Word, RTF...) | `read_file` | no |
 | "buka Safari", "buka file X" | `open_app`, `open_path` | no |
 | "bikin catatan ..." | `create_note` (Apple Notes, **On My Mac** only) | no |
-| "ingetin aku ... jam 9" | `create_reminder` (Reminders, **On My Mac** only) | no |
+| "ingatkan aku jam 12 untuk makan siang", "ingetin 10 menit lagi ..." | `set_reminder` (Inem says it out loud, see below) | no |
+| "pengingat apa saja?", "batalkan pengingat makan siang" | `list_reminders`, `cancel_reminder` | no |
+| "ada tugas baru: kirim laporan besok", "ingatkan aku ada tugas ... jam 3" | `add_task` (Obsidian, see below) | no |
+| "apakah aku ada task yang perlu dikerjakan?" | `list_tasks` (read from Obsidian first, always) | no |
+| "tugas laporan sudah selesai" | `complete_task` (ticks it in Obsidian) | no |
+| "di app.py ganti teks X jadi Y", "ubah port di config jadi 9000" | `read_code` + `edit_file` (local, diff on screen) | **yes** |
+| "pakai Claude Code: di project mbak inem tambahkan fitur ..." | `delegate_to_claude` (background) | **yes** |
+| "batalkan perubahan terakhir" | `undo_code_change` | **yes** |
+| "buat pengingat di aplikasi Reminders ..." | `create_reminder` (Apple Reminders, **On My Mac** only) | no |
 | "buat file X" | `create_file` | only if it would overwrite |
 | "tambahkan ... ke file X" | `append_file` | **yes** |
 | "pindahkan / ganti nama ..." | `move_path` | **yes** |
@@ -108,6 +162,43 @@ Rules enforced in code (not just by the model):
 
 macOS will ask (once) to let your terminal app control **Notes**, **Reminders** and quit apps
 (*Privacy & Security > Automation*), and may ask for access to Desktop/Documents/Downloads.
+
+### Spoken reminders
+"Inem, ingatkan aku jam 12 untuk makan siang" → at 12.00 she says *"Permisi, Master, sudah jam 12.00. Inem
+mengingatkan: makan siang."*, shows it in the web UI / menu bar bubble, and posts a macOS notification
+(`reminders.notify`). Afterwards she is ACTIVE for a moment, so you can answer without the wake word.
+- The time is resolved in code: "jam 12" = the next 12.00 (if it's already past 12.00, tomorrow). "Setiap hari"
+  repeats daily. It works in STANDBY and while the model is unloaded (no model needed to deliver it).
+- Saved in `data/reminders.db` (local SQLite), so reminders survive a restart. **Inem must be running** at that
+  time (menu bar app + "Mulai saat login" recommended). If the Mac was asleep or Inem was off, she tells you as
+  soon as she is back ("Maaf, Inem telat ..."), up to `reminders.missed_max_hours` late; older ones are only
+  listed as missed.
+- She waits until Master has finished talking and she has finished her current answer before speaking.
+
+### Tasks in Obsidian
+Master's tasks live in the Obsidian vault (`obsidian.vault`, now `~/Documents/Obsidian Vault`; a vault inside
+iCloud is refused). Plain Markdown files are edited directly, so no plugin is needed and Obsidian updates live.
+- New tasks are appended to `Tugas.md` as checkboxes: `- [ ] kirim laporan 📅 2026-12-17 ⏰ 15:00 ➕ 2026-12-16`
+  (Tasks-plugin compatible). If Master says a time, a spoken reminder is set too. The same task is not written twice.
+- "Ada tugas apa?" scans **every note** in the vault for open `- [ ]` items (also ones Master wrote by hand,
+  `.obsidian`/`.trash` skipped) and answers overdue → today → later → no date. The vault is read **in code before
+  the model answers**, so she can't invent tasks.
+- "Tugas X sudah selesai" ticks it: `- [x] ... ✅ 2026-12-16`.
+
+### Code changes
+Two ways, the model picks (or Master says "pakai Claude Code"):
+- **Small, local** (nothing leaves the Mac): `read_code` shows numbered lines, `edit_file` replaces ONE exact,
+  unique snippet. The diff appears on screen, she always asks "ya, lanjut" first, and the old content is backed up.
+- **Big jobs → Claude Code** (`claude -p` in the project folder, background): only projects under
+  `code.project_roots` (`~/Documents/Projects`), only git repos with at least one commit. She always asks first,
+  because **the project's code is sent to Anthropic and uses Master's Claude quota**. Before starting she takes a
+  git snapshot (incl. uncommitted work) and backs up untracked files. Claude Code may edit files in the project and
+  run git status/diff/log and the test commands in `code.claude_allowed_tools`; it may **not** commit/push/add,
+  `rm`, browse the web, or read secret files (`tools.secret_name_patterns`). When it's done she says the result,
+  shows the changed files, and prints `claude --resume <id>` to continue in the terminal.
+- "Batalkan perubahan terakhir" undoes the last edit, or the whole Claude Code job (tracked files back to the
+  snapshot, untracked files restored, new files moved to `data/code_jobs/.../removed-new-files`, nothing deleted).
+- Turn Claude Code off with `code.claude_enabled: false` (local edits keep working).
 
 ## Web UI (Stage 4)
 `python -m inem --web` runs the same Inem (same mic, wake word, memory, tools and confirmations) with a page
@@ -178,15 +269,15 @@ The character lives in `persona.md`.
 ```
 inem/llm/      LLMBackend interface, OpenAI-compatible client, llama-server start/stop
 inem/agent/    state machine, wake word, command/question rules, "Yes, Master" enforcement
-inem/audio/    mic + Silero VAD, mlx-whisper, macOS say
+inem/audio/    mic + Silero VAD, mlx-whisper, macOS say, echo removal, speaker ID, input-device following
 inem/memory/   SQLite memory store, extraction, CLI
-inem/tools/    path policy (cloud/secrets), file/app/notes/reminders/shell tools
+inem/tools/    path policy (cloud/secrets), file/app/notes/reminders/shell, Obsidian and code tools
 inem/engine.py the runtime shared by all front-ends (mic, STT, TTS, agent, events)
 inem/ui/       terminal UI
 inem/web/      localhost web UI (FastAPI + WebSocket, static page, no CDN)
 inem/menubar/  menu bar app (PyObjC), login item, menu/icon state
 assets/avatar/ original picture (read-only) + generated sizes
-scripts/       start_llm.sh, bench_llm.py, build_avatar.py, build_app.py, e2e_stage1.py .. e2e_stage3.py
+scripts/       start_llm.sh, bench_llm.py, build_avatar.py, build_app.py, e2e_stage1..3.py, e2e_voice_*.py
 tests/         pytest (no mic, model server down, wake/standby, long conversations, ...)
 ```
 
@@ -197,6 +288,7 @@ tests/         pytest (no mic, model server down, wake/standby, long conversatio
 .venv/bin/python scripts/e2e_stage2.py # with the real model: memory across a restart + delete by voice
 .venv/bin/python scripts/e2e_stage3.py # with the real model: file tools, confirmations, cloud/secret/injection checks
 .venv/bin/python scripts/e2e_voice_timing.py [--no-echo]  # "Mbak Inem" … pause … command, real VAD+Whisper, simulated mic
+.venv/bin/python scripts/e2e_voice_id.py   # voice ID: enroll a voice, others/TV ignored (simulated room)
 ```
 
 ## Privacy

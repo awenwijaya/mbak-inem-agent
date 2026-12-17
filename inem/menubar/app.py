@@ -201,6 +201,9 @@ class Controller(NSObject):
         self.m_mem = self._item(m, "Lihat / hapus ingatan…", "openMemory:")
         self.m_sleep = self._item(m, "Istirahatkan otak sekarang (hemat memori)", "sleepModel:")
         m.addItem_(NSMenuItem.separatorItem())
+        self.m_enroll = self._item(m, "Kenali suara Master…", "enroll:")
+        self.m_forget_voice = self._item(m, "Lupakan suara Master", "forgetVoice:")
+        m.addItem_(NSMenuItem.separatorItem())
         self.m_login = self._item(m, "Mulai saat login", "toggleLogin:")
         self._item(m, "Keluar Mbak Inem", "quit:", "q")
         self.status.setMenu_(m)
@@ -230,6 +233,11 @@ class Controller(NSObject):
         self.m_mem.setEnabled_(bool(self.rt.web_url))
         self.m_sleep.setEnabled_(s.get("model_state") == "ready" and bool(getattr(self.engine.llm, "owns_server", False)))
         self.m_login.setState_(1 if login.is_enabled() else 0)
+        vid = s.get("voice_id")
+        self.m_enroll.setTitle_("Batalkan pengenalan suara" if vid == "enrolling" else
+                                ("Kenali ulang suara Master…" if vid == "on" else "Kenali suara Master…"))
+        self.m_enroll.setEnabled_(vid != "off")
+        self.m_forget_voice.setHidden_(vid != "on")
         if not pending and self.bubble_kind == "confirm":
             self.hideBubble_(None)
         if self.chat is not None:
@@ -465,6 +473,15 @@ class Controller(NSObject):
 
     def sleepModel_(self, sender):
         self.rt.run(self.engine.release_model("diminta Master"))
+
+    def enroll_(self, sender):
+        if self.state.get("voice_id") == "enrolling":
+            self.rt.run(self.engine.cancel_enrollment())
+        else:
+            self.rt.run(self.engine.start_enrollment())
+
+    def forgetVoice_(self, sender):
+        self.rt.run(self.engine.forget_voice())
 
     def openWeb_(self, sender):
         if self.rt.web_url:

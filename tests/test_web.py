@@ -60,7 +60,7 @@ def test_websocket_conversation(client):
         assert ev["type"] == "hint"  # standby: needs the wake word first
         ws.send_json({"type": "text", "text": "Mbak Inem"})
         ev = next(e for e in iter(ws.receive_json, None) if e["type"] == "reply")
-        assert ev["text"] == "Nggih, Master. Inem siap menerima perintah." and ev["wave"] is True
+        assert ev["text"] == "Yes Master, ada yang bisa Inem bantu?" and ev["wave"] is True
         ws.send_json({"type": "text", "text": "apa kabar?"})
         ev = next(e for e in iter(ws.receive_json, None) if e["type"] == "reply")
         assert ev["kind"] == "chat" and "Master" in ev["text"]

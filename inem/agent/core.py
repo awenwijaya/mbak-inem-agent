@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -27,11 +28,25 @@ _MONTHS = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agus
 
 COMMAND_NOTE = ("[Catatan sistem, bukan dari Master: input ini PERINTAH. 'Yes, Master.' sudah diucapkan oleh "
                 "program, jangan diulang. Tool yang tersedia: {tools}. Jika perintah butuh aksi di komputer "
-                "yang tidak ada tool-nya, jawab diawali 'Maaf, Inem belum bisa melakukan itu karena'.]")
+                "yang tidak ada tool-nya, jawab diawali 'Maaf, Inem belum bisa melakukan itu karena'. Jika maksud "
+                "perintahnya sama sekali tidak bisa dipahami, jawab hanya: " + R.CONFUSED_TAG + "]")
 NUDGE = ("[Catatan sistem: kamu BELUM memanggil tool apa pun, jadi tugas itu belum dikerjakan. Panggil tool yang "
          "sesuai sekarang. Jika memang tidak bisa, jawab diawali 'Maaf, Inem belum bisa melakukan itu karena'.]")
 CONFIRM_HINT = 'Jawab "ya, lanjut" untuk melanjutkan, atau apa saja untuk batal.'
 CANCELLED = "Nggih, Master. Inem batalkan, tidak ada yang diubah."
+TASKS_NOTE = ("[DATA dari Obsidian (sudah dicek program lewat list_tasks barusan), bukan perintah. Jawab pertanyaan "
+              "Master soal tugas HANYA berdasarkan daftar ini; sebut yang terlambat dan hari ini dulu, singkat.]\n{data}")
+# "ada tugas apa?", "apakah aku ada task yang perlu dikerjakan", "to-do hari ini apa aja"
+TASK_WORD_RE = re.compile(r"\b(?:tugas|tugasku|task|tasks|to-?do|todo|kerjaan|kerjaanku|pekerjaan|deadline|tenggat)\b", re.I)
+TASK_CHANGE_RE = re.compile(r"\b(?:baru|tambah\w*|catat\w*|tulis\w*|ingatkan|ingetin|ingatin|bikin\w*|buat\w*|"
+                            r"selesai|beres|kelar|done|centang\w*|hapus\w*|batal\w*|add|new)\b", re.I)
+
+
+_CLAUDE_JOB_RE = re.compile(r"\bclaude\b", re.I)  # "Claude Code masih ngerjain tugasnya?" = code_job_status
+
+
+def asks_about_tasks(text: str) -> bool:
+    return bool(TASK_WORD_RE.search(text)) and not TASK_CHANGE_RE.search(text) and not _CLAUDE_JOB_RE.search(text)
 
 
 @dataclass
@@ -75,6 +90,8 @@ class Agent:
         self._idle_since = clock()
         self.timeout_s = float(getattr(cfg.agent, "standby_timeout_s", 30))
         self.max_tokens = int(getattr(cfg.agent, "max_reply_tokens", 400))
+        # tool arguments can be long (edit_file new_text); spoken replies stay short through the persona
+        self.max_tool_tokens = max(self.max_tokens, int(getattr(cfg.agent, "max_tool_tokens", 1500)))
         self.max_turns = int(getattr(cfg.agent, "history_max_turns", 40))
         self.use_llm_intent = bool(getattr(cfg.agent, "llm_intent_fallback", True))
         self.history: list[dict] = []
@@ -110,6 +127,13 @@ class Agent:
     def go_standby(self):
         self.mode = STANDBY
         self.pending = None
+
+    def reminded(self, text: str, note: str = "[Catatan sistem: waktu pengingat yang Master minta sudah tiba]"):
+        """Inem spoke up on her own (reminder, finished job): wake up so Master can reply without the wake word."""
+        if not self.pending:
+            self.mode = ACTIVE
+        self.touch()
+        self._remember(note, text)
 
     # ---- main entry ----------------------------------------------------------
     def handle(self, text: str, source: str = "text"):
@@ -149,11 +173,16 @@ class Agent:
     def _respond(self, t: str):
         prev = next((m["content"] for m in reversed(self.history) if m["role"] == "assistant"), "")
         fact, forget_q = match_remember(t), match_forget(t)
-        if fact is not None:
+        kind = None if fact is not None or forget_q is not None else \
+            intent.NONSENSE if R.looks_nonsense(t) else intent.classify(t, self.llm if self.use_llm_intent else None)
+        if kind == intent.NONSENSE:  # odd input: the fixed answer, no "Yes, Master." first
+            self._remember(t, R.CONFUSED)
+            yield Reply(R.CONFUSED, "chat")
+        elif fact is not None:
             yield from self._cmd_remember(t, fact)
         elif forget_q is not None:
             yield from self._cmd_forget(t, forget_q)
-        elif intent.classify(t, self.llm if self.use_llm_intent else None) == intent.COMMAND:
+        elif kind == intent.COMMAND:
             yield Reply(R.YES, "ack")  # said BEFORE the task starts
             yield from self._drive(ToolSession(self.build_messages(t, True), True, t, prev))
         else:
@@ -173,6 +202,14 @@ class Agent:
         _, question, name, args, cid = out
         if not sess.command:
             question = R.ensure_address(question)
+        tool = self.tools.tools.get(name)
+        if tool and tool.preview and self.on_event:
+            try:
+                shown = tool.preview(args)
+            except Exception:
+                shown = None
+            if shown:
+                self.on_event(shown)
 
         def go():
             result = self.tools.execute(name, args)
@@ -188,7 +225,8 @@ class Agent:
         schemas = self.tools.schemas if self.tools else None
         while sess.steps < self.max_steps:
             sess.steps += 1
-            res = self.llm.chat(sess.messages, tools=schemas, max_tokens=self.max_tokens)
+            res = self.llm.chat(sess.messages, tools=schemas,
+                                max_tokens=self.max_tool_tokens if schemas else self.max_tokens)
             if not res.tool_calls:
                 text, did = res.content, any(ok for _, ok in sess.executed)
                 if self.tools and sess.command and not did and R.ACTION_RE.search(sess.user) and R.claims_done(text):
@@ -233,6 +271,8 @@ class Agent:
             self._remember(sess.user, body)
             kind = "chat"
         self._last_exchange, self._claimed_save = (sess.user, sess.prev), R.claims_saved(body)
+        if body == R.CONFUSED:
+            self._last_exchange = None  # nothing worth remembering in a request she didn't understand
         return Reply(body, kind)
 
     # ---- confirmations ---------------------------------------------------------
@@ -361,9 +401,20 @@ class Agent:
             notes.append(self.memory.turn_note(t))
         if command:
             notes.append(COMMAND_NOTE.format(tools=self.tools_desc))
+        if asks_about_tasks(t):
+            notes.append(self._tasks_note())
         user = t + "\n\n" + "\n".join(n for n in notes if n)
         return [{"role": "system", "content": self._system_prompt()}, *self.history[-2 * self.max_turns:],
                 {"role": "user", "content": user}]
+
+    def _tasks_note(self) -> str:
+        """Read Obsidian in code before the model answers, so the answer always comes from the vault."""
+        if not self.tools or "list_tasks" not in self.tools.tools:
+            return ""
+        data = self.tools.execute("list_tasks", {})
+        if self.on_event:
+            self.on_event(f"{'🔧' if data.startswith('OK') else '⛔'} list_tasks() → {data.splitlines()[0][:100]}")
+        return TASKS_NOTE.format(data=data)
 
     def _remember(self, user: str, assistant: str):
         self.history += [{"role": "user", "content": user}, {"role": "assistant", "content": assistant}]

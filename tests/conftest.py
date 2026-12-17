@@ -35,9 +35,15 @@ class Clock:
 
 
 @pytest.fixture
-def cfg():
+def cfg(tmp_path):
     c = load_config()
+    c.reminders.db_path = str(tmp_path / "reminders.db")  # never Master's real reminders
+    c.reminders.notify = False
+    c.code.project_roots = [str(tmp_path / "projects")]  # never Master's real projects
+    c.code.data_dir = str(tmp_path / "code_jobs")
+    c.obsidian.vault = str(tmp_path / "vault")  # never Master's real Obsidian vault (absent = tools off)
     c.llm.auto_start = False  # tests must never launch the real 48 GB model
+    c.speaker.voiceprint = "/nonexistent/inem-test/voiceprint.npz"  # never use Master's real voiceprint
     return c
 
 

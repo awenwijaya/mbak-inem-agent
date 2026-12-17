@@ -4,9 +4,17 @@ from __future__ import annotations
 import re
 
 YES = "Yes, Master."
-WAKE_ACK = "Nggih, Master. Inem siap menerima perintah."
+WAKE_ACK = "Yes Master, ada yang bisa Inem bantu?"
 STANDBY_ACK = "Nggih, Master. Inem standby dulu, panggil saja kalau perlu."
 FAIL_PREFIX = "Maaf, Inem belum bisa melakukan itu karena"
+CONFUSED = "Maaf Master, Inem tidak mengerti maksud Master apa."  # fixed wording for odd / nonsensical requests
+CONFUSED_TAG = "[TIDAK_MENGERTI]"  # what the model writes instead; code swaps in the fixed wording
+
+_TAG_RE = re.compile(r"\[\s*TIDAK[_ ]MENGERTI\s*\]", re.I)
+_CONFUSED_RE = re.compile(r"^\W*maaf\W+(?:master\W+)?(?:inem|saya|aku)\s+(?:tidak|nggak|gak|kurang|belum)\s+"
+                          r"(?:mengerti|paham|menangkap)\b[^?]*$", re.I | re.S)
+_CONSONANT_RUN = re.compile(r"[bcdfghjklmnpqrstvwxz]{6,}", re.I)
+_SAME_CHAR = re.compile(r"(\w)\1{4,}")
 
 _YES_RE = re.compile(r"^\s*[\"'“]?\s*(?:yes|yess|iya|ya)\s*[,!.]?\s*(?:master|your\s+highness)\s*[.!,]*\s*", re.I)
 _ADDRESS_RE = re.compile(r"\b(?:master|your\s+highness)\b", re.I)
@@ -87,13 +95,39 @@ def normalize_failure(body: str) -> str:
     return f"{FAIL_PREFIX} {m.group('why').strip()}" if m else body
 
 
+def is_confused(body: str) -> bool:
+    """The model gave up on understanding: the tag, or a one-sentence 'Maaf, Inem tidak mengerti ...' (no question)."""
+    body = (body or "").strip()
+    if _TAG_RE.search(body):
+        return True
+    return bool(_CONFUSED_RE.match(body)) and len(re.findall(r"[.!]\s+\S", body)) == 0
+
+
+def looks_nonsense(text: str) -> bool:
+    """Keyboard mash or noise caught in code, no model needed: '???', 'asdfghjkl', 'aaaaaaa'."""
+    t = (text or "").strip()
+    if not t:
+        return False
+    if not re.search(r"[^\W_]", t):  # only punctuation / symbols
+        return True
+    words = re.findall(r"[^\W\d_]+", t)
+    if not words:
+        return False  # just numbers: may be an answer ("12")
+    odd = [w for w in words if _CONSONANT_RUN.search(w) or _SAME_CHAR.search(w)]
+    return len(odd) * 2 >= len(words)
+
+
 def finalize_command(body: str) -> str:
     """Body that follows the already-spoken 'Yes, Master.' (so it must not repeat it)."""
+    if is_confused(body):
+        return CONFUSED
     body = normalize_failure(strip_yes(body))
     return body or "Sudah, Master."
 
 
 def finalize_chat(body: str) -> str:
+    if is_confused(body):
+        return CONFUSED
     return ensure_address(strip_yes(body))
 
 

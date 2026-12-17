@@ -10,15 +10,15 @@ from inem.audio.echo import BargeIn, strip_echo
 from inem.audio.vad import Segmenter
 from inem.engine import Engine
 
-WAKE = "Nggih, Master. Inem siap menerima perintah."
+WAKE = "Yes Master, ada yang bisa Inem bantu?"
 
 
 def test_strip_echo_keeps_only_master():
     assert strip_echo(WAKE, WAKE) == ""
-    assert strip_echo("Inggih Master, Inem siap menerima perintah. Buka Safari.", WAKE) == "Buka Safari"
-    assert strip_echo("siap menerima perintah buka safari", WAKE) == "buka safari"
-    assert strip_echo("nggeh master inem siap nerima perintah", WAKE) == ""
-    assert strip_echo("Nggih Master Inem siap menerima perintah terima kasih", WAKE) == "terima kasih"
+    assert strip_echo("Yes Master, ada yang bisa Inem bantu? Buka Safari.", WAKE) == "Buka Safari"
+    assert strip_echo("yang bisa Inem bantu buka safari", WAKE) == "buka safari"
+    assert strip_echo("Yes master ada yang bisa inem bantu", WAKE) == ""
+    assert strip_echo("Yes, Master, ada yang bisa Inem bantu? Terima kasih", WAKE) == "Terima kasih"
     assert strip_echo("Buka Safari", WAKE) == "Buka Safari"
     assert strip_echo("Mbak", WAKE) == "" and strip_echo("Mbak Inem.", WAKE) == ""  # scraps of her cut-off voice
 
@@ -26,7 +26,7 @@ def test_strip_echo_keeps_only_master():
 def test_more_misheard_calls_wake_her():
     for t in ["Mbak Inam", "Makinem", "Mak Inem, buka Safari"]:
         assert detect_wake(t).found, t
-    assert not detect_wake("semak inem").found
+    assert not detect_wake("semakinem").found and not detect_wake("rumahinem bagus").found
 
 
 def test_segmenter_flush_hands_over_unfinished_speech():
@@ -110,7 +110,7 @@ def test_call_then_command_while_still_talking_is_one_request(cfg, tmp_path):
     finally:
         eng.shutdown()
     assert ("user", "Mbak Inem, buka Safari") in seen
-    assert ("reply", "Yes, Master.") in seen and not any(x and x.startswith("Nggih, Master. Inem siap") for _, x in seen)
+    assert ("reply", "Yes, Master.") in seen and not any(x and x.startswith("Yes Master, ada yang") for _, x in seen)
 
 
 def test_wake_reply_keeps_mic_open_and_other_replies_gate_it(cfg, tmp_path):

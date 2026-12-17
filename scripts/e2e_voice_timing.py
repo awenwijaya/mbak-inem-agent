@@ -34,10 +34,10 @@ SR, FRAME = 16000, 512
 TMP = Path(tempfile.mkdtemp(prefix="inem-voice-"))
 
 
-def synth(text: str, rate: int = 185) -> np.ndarray:
-    p = TMP / f"{abs(hash((text, rate)))}.wav"
+def synth(text: str, rate: int = 185, voice: str = "Damayanti") -> np.ndarray:
+    p = TMP / f"{voice}-{abs(hash((text, rate)))}.wav"
     if not p.exists():
-        subprocess.run(["say", "-v", "Damayanti", "-r", str(rate), "-o", str(p), "--file-format=WAVE",
+        subprocess.run(["say", "-v", voice, "-r", str(rate), "-o", str(p), "--file-format=WAVE",
                         "--data-format=LEI16@16000", text], check=True)
     with wave.open(str(p)) as w:
         return np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).astype(np.float32) / 32768
@@ -52,15 +52,23 @@ class Room:
         self.lock = threading.Lock()
         self.rng = np.random.default_rng(1)
 
+    def add_master(self, audio: np.ndarray, gain: float = 1.0):
+        """Someone speaks now (mixed in from the current position)."""
+        with self.lock:
+            end = self.pos + len(audio)
+            if end > len(self.master):
+                self.master = np.concatenate([self.master, np.zeros(end - len(self.master), np.float32)])
+            self.master[self.pos:end] += audio * gain
+
     def add_echo(self, audio: np.ndarray):
         with self.lock:
             self.echo = np.concatenate([self.echo, audio * self.echo_gain])
 
     def frame(self) -> np.ndarray:
         f = np.zeros(FRAME, np.float32)
-        m = self.master[self.pos:self.pos + FRAME]
-        f[:len(m)] += m
         with self.lock:
+            m = self.master[self.pos:self.pos + FRAME]
+            f[:len(m)] += m
             e, self.echo = self.echo[:FRAME], self.echo[FRAME:]
         f[:len(e)] += e
         self.pos += FRAME
@@ -116,6 +124,7 @@ class SimTTS(SayTTS):
 def run_case(pause: float, echo: bool, baseline: bool) -> tuple[bool, list[str]]:
     global ROOM
     cfg = load_config()
+    cfg.reminders.enabled = False  # never Master's real reminders in a test run
     cfg.history.save = False
     cfg.memory.enabled = False
     cfg.tools.enabled = False

@@ -21,6 +21,7 @@ STYLE = Style.from_dict({
 
 HELP = ("Perintah: /voice  /text  /mute  /unmute  /tts on|off  /standby  /status  /quit\n"
         "Ingatan: /memory [cari]  /forget <nomor...>|all   (atau bilang \"ingat ya, ...\" / \"lupakan soal ...\")\n"
+        "Suara Master: /enroll (kenali suara Master, abaikan orang lain)  /enroll batal  /enroll lupa\n"
         "Shortcut: Ctrl-T ganti suara/ketik · Ctrl-G mute mic · Ctrl-X hentikan Inem bicara · Ctrl-D keluar")
 ACTIVITY_ID = {"thinking": "berpikir", "working": "mengerjakan", "speaking": "bicara", "": "mendengarkan"}
 
@@ -139,6 +140,14 @@ class TerminalApp:
             if not arg:
                 return e.info("Pakai: /forget <nomor> [nomor...]  atau  /forget all")
             await e.forget("all" if arg[0].lower() in ("all", "semua") else [int(a) for a in arg if a.isdigit()])
+        elif cmd in ("enroll", "kenali"):
+            sub = (arg[:1] or [""])[0].lower()
+            if sub in ("batal", "cancel"):
+                await e.cancel_enrollment()
+            elif sub in ("lupa", "forget", "hapus"):
+                await e.forget_voice()
+            else:
+                await e.start_enrollment()
         elif cmd == "cancel":
             e.cancel_pending()
         elif cmd == "standby":

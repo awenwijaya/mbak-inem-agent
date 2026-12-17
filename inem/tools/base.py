@@ -19,6 +19,8 @@ class Tool:
     # raises ToolDenied if the arguments touch something forbidden (cloud, secrets, system)
     validate: Callable[[dict], None] = lambda a: None
     action: bool = True  # changes something / has a visible effect (vs. read-only lookup)
+    # shown on screen (not spoken) next to the confirmation question, e.g. a diff
+    preview: Callable[[dict], str | None] | None = None
 
     def schema(self) -> dict:
         return {"type": "function", "function": {"name": self.name, "description": self.description,
@@ -31,6 +33,19 @@ def params(required: list[str] | None = None, **props) -> dict:
 
 def s(desc: str) -> dict:
     return {"type": "string", "description": desc}
+
+
+def read_text_keep(path) -> tuple[str, bool]:
+    """(text with \n line ends, file used CRLF). Write back with write_text_keep so line endings don't change."""
+    with open(path, encoding="utf-8", newline="") as f:
+        raw = f.read()
+    crlf = "\r\n" in raw
+    return (raw.replace("\r\n", "\n") if crlf else raw), crlf
+
+
+def write_text_keep(path, text: str, crlf: bool):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text.replace("\n", "\r\n") if crlf else text)
 
 
 @dataclass

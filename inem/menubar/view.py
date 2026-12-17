@@ -26,13 +26,18 @@ def status_lines(s: dict) -> tuple[str, str, str]:
     if s.get("pending"):
         mode += " · menunggu konfirmasi"
     if s.get("mic_open"):
-        mic = "🎤 Mic ON"
+        mic = "🎤 " + (s.get("mic_name") or "Mic ON")
     elif s.get("muted"):
         mic = "🔇 Mic di-mute"
     else:
         mic = "⌨️ Mode ketik · mic mati"
         if s.get("mic_fail_reason"):
             mic += f" ({s['mic_fail_reason'][:60]})"
+    vid = s.get("voice_id")
+    if vid == "on":
+        mic += " · hanya suara Master" + (f" ({s['ignored']} lain diabaikan)" if s.get("ignored") else "")
+    elif vid == "enrolling":
+        mic += " · mengenali suara Master…"
     return mode, mic, MODEL.get(s.get("model_state") or "", "🧠 Otak: ?")
 
 

@@ -44,12 +44,18 @@ function applyState(s) {
   $("status").textContent = st;
   const mic = $("micInd");
   mic.textContent = s.mic_open ? "MIC ON" : (s.muted ? "mic di-mute" : "mic off");
+  mic.title = s.mic_name || "";
   mic.classList.toggle("on", !!s.mic_open);
   $("modelInd").classList.toggle("hidden", !!s.model_ok);
   $("btnMode").textContent = s.input_mode === "voice" ? "⌨ Ketik" : "🎤 Suara";
   $("btnMute").textContent = s.muted ? "🎤 Unmute" : "🔇 Mute";
   $("btnMute").classList.toggle("active", !!s.muted);
   $("btnTts").textContent = s.tts ? "🔊 Suara on" : "🔈 Suara off";
+  const VID = { on: "🎙 hanya suara Master", not_enrolled: "🎙 semua suara (belum dikenali)", enrolling: "🎙 mengenali suara…", off: "" };
+  $("voiceInd").textContent = VID[s.voice_id] || "";
+  $("voiceInd").classList.toggle("hidden", !VID[s.voice_id]);
+  $("voiceInd").title = s.ignored ? `${s.ignored} suara lain diabaikan` : "";
+  $("btnVoice").textContent = s.voice_id === "enrolling" ? "✖ Batal kenali" : (s.voice_id === "on" ? "🎙 Kenali ulang" : "🎙 Kenali suara");
   if (vis !== "speaking") stopSpeakAnim();
 }
 
@@ -186,6 +192,7 @@ $("btnMute").onclick = () => send({ type: "mute", value: !state.muted });
 $("btnTts").onclick = () => send({ type: "tts", value: !state.tts });
 $("btnStop").onclick = () => send({ type: "stop" });
 $("btnStandby").onclick = () => send({ type: "standby" });
+$("btnVoice").onclick = () => send({ type: state.voice_id === "enrolling" ? "enroll_cancel" : "enroll" });
 $("btnMem").onclick = () => { $("memPanel").classList.toggle("hidden"); loadMemories(); };
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { send({ type: "stop" }); $("wave").classList.add("hidden"); }

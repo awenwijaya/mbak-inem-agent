@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-COMMAND, CHAT = "command", "chat"
+COMMAND, CHAT, NONSENSE = "command", "chat", "nonsense"
 
 _VERBS = (
     # Indonesian (incl. casual -in / -kan forms)
@@ -59,7 +59,8 @@ _WANT_RE = re.compile(r"^\W*(?:aku|saya|gue|gua|i)\W+(?:mau|ingin|pengen|pingin|
 
 _LLM_PROMPT = ("Klasifikasikan input pengguna untuk asisten pribadi. Jawab SATU kata saja: PERINTAH jika "
                "pengguna menyuruh asisten melakukan atau membuat sesuatu. OBROLAN jika bertanya, mengobrol, atau "
-               "bercerita / memberi informasi tentang dirinya.\nInput: {text}")
+               "bercerita / memberi informasi tentang dirinya. ANEH jika input sama sekali tidak bisa dipahami: "
+               "kata-kata acak, kalimat tanpa makna, atau permintaan yang mustahil dimengerti.\nInput: {text}")
 
 
 def classify(text: str, llm=None) -> str:
@@ -70,6 +71,8 @@ def classify(text: str, llm=None) -> str:
         try:
             out = llm.chat([{"role": "user", "content": _LLM_PROMPT.format(text=text)}], max_tokens=4,
                            temperature=0).content.upper()
+            if "ANEH" in out:
+                return NONSENSE
             return COMMAND if "PERINTAH" in out else CHAT
         except Exception:
             pass

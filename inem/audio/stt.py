@@ -40,8 +40,10 @@ class WhisperSTT:
 
 
 def is_garbage(t: Transcript) -> bool:
-    """True for empty text, known hallucinations, or segments Whisper itself thinks are not speech."""
+    """True for empty text, known hallucinations, or what Whisper itself is unsure is speech (noise, mumbling)."""
     text = t.text.strip()
     if len(re.sub(r"\W", "", text)) < 2 or _HALLUCINATIONS.match(text):
         return True
-    return t.no_speech_prob > 0.6 and t.avg_logprob < -1.0
+    if t.avg_logprob < -1.25:  # very unsure: background chatter, music, clatter
+        return True
+    return t.no_speech_prob > 0.6 and t.avg_logprob < -0.8

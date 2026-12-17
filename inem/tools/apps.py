@@ -183,7 +183,8 @@ def make_app_tools(policy: PathPolicy, tcfg) -> list[Tool]:
              confirm=lambda a: f"Aplikasi {a['name']} akan ditutup; pekerjaan yang belum disimpan bisa hilang, lanjut?"),
         Tool("create_note", "Buat catatan baru di Apple Notes (akun lokal On My Mac).",
              params(["title"], title=s("judul catatan"), body=s("isi catatan")), create_note),
-        Tool("create_reminder", "Buat pengingat di Apple Reminders (akun lokal On My Mac).",
+        Tool("create_reminder", "Buat pengingat di APLIKASI Apple Reminders (akun lokal On My Mac). Pakai HANYA jika "
+                                "Master menyebut aplikasi Reminders; untuk 'ingatkan aku ...' pakai set_reminder.",
              params(["title"], title=s("isi pengingat"),
                     due=s("waktu pengingat format YYYY-MM-DDTHH:MM (waktu lokal), kosongkan jika tidak ada"),
                     notes=s("catatan tambahan")),

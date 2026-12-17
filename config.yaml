@@ -26,23 +26,36 @@ agent:
   standby_timeout_s: 30        # ACTIVE -> STANDBY after this much idle listening time
   llm_intent_fallback: true    # ask the model when rules can't tell command from question
   max_reply_tokens: 400
+  max_tool_tokens: 1500         # when tools are offered (edit_file needs room for the new code)
   history_max_turns: 40        # user+assistant pairs kept in the prompt
 
 input:
   default_mode: voice          # voice | text
-  device: "MacBook Pro Microphone"   # name substring, or null for the system default
+  device: system               # "system" = follow the mic chosen in macOS (AirPods on -> AirPods), switches live;
+                               # or a name substring to always use one mic, e.g. "MacBook Pro Microphone"
 
 vad:
   model_path: data/models/silero_vad.onnx
-  threshold: 0.5
-  min_speech_ms: 250
+  threshold: 0.6     # speech probability needed (higher = fewer noises, too high misses soft speech)
+  min_speech_ms: 300  # shorter sounds (clicks, coughs) are ignored
   end_silence_ms: 700
   max_utterance_s: 15
   tail_after_speaking_ms: 500  # ignore mic this long after Inem stops talking
-  listen_during_wake_reply: true  # keep the mic open during "Nggih, Master. Inem siap…" (her echo is removed)
+  listen_during_wake_reply: true  # keep the mic open during "Yes Master, ada yang bisa Inem bantu?" (echo removed)
   wait_for_user_s: 2.5            # don't start talking while Master is still speaking (max wait)
   join_command_s: 8               # "Mbak Inem" … pause … "buka Safari" still counts as one request
   join_grace_s: 0.6               # after a bare "Mbak Inem", wait this long to see if Master keeps talking
+
+speaker:                 # only Master's voice counts (other people, TV and her own echo are ignored)
+  enabled: true          # active after "Kenali suara Master" (/enroll); without a voiceprint everyone is heard
+  model_path: data/models/speaker_resnet34_LM.onnx   # WeSpeaker ResNet34 (sherpa-onnx), local
+  voiceprint: data/voiceprint.npz                     # numbers only, never audio; delete = forget Master's voice
+  threshold: 0.45        # similarity needed (raise if others get through, lower if she ignores Master)
+  short_threshold: 0.35  # for very short clips like "Inem" (less reliable)
+  short_seconds: 1.2
+  window_seconds: 1.5     # parts of longer clips are scored too (TV/her echo mixed with Master)
+  min_level_db: -50      # quieter than this (far away / background) is ignored
+  max_below_master_db: 18  # ...and anything this much quieter than Master's enrolled voice
 
 stt:
   model: mlx-community/whisper-large-v3-turbo
@@ -65,9 +78,44 @@ memory:
   max_in_prompt: 40            # up to this many memories go straight into the prompt; beyond that, search
   retrieve_k: 8
 
+reminders:                     # "Inem, ingatkan aku jam 12 untuk makan siang": she says it out loud at 12.00
+  enabled: true
+  db_path: data/reminders.db
+  notify: true                 # also show a macOS notification (in case Master is away from the speakers)
+  missed_max_hours: 12         # Inem was off/asleep at that time: still tell Master if it is at most this late
+
+code:                          # "ubah kode ..." : small changes locally, big ones handed to Claude Code
+  enabled: true
+  project_roots: [~/Documents/Projects]   # Claude Code may only work inside these (one subfolder = one project)
+  data_dir: data/code_jobs     # backups / snapshots / Claude Code output, for undo
+  claude_enabled: true         # big jobs -> `claude -p` (code goes to Anthropic, uses Master's Claude quota; always asks)
+  claude_binary: /opt/homebrew/bin/claude
+  claude_model: ""             # empty = Claude Code's default
+  claude_timeout_minutes: 20
+  claude_allowed_tools:        # what Claude Code may do without asking (edits stay inside the project folder)
+    - Read
+    - Edit
+    - Write
+    - Glob
+    - Grep
+    - "Bash(git status:*)"
+    - "Bash(git diff:*)"
+    - "Bash(git log:*)"
+    - "Bash(ls:*)"
+    - "Bash(npm test:*)"
+    - "Bash(npm run test:*)"
+    - "Bash(pytest:*)"
+    - "Bash(python -m pytest:*)"
+    - "Bash(.venv/bin/python -m pytest:*)"
+
+obsidian:                      # Master's tasks: "ada tugas baru ..." is written here, "ada tugas apa?" is read from here
+  enabled: true
+  vault: ~/Documents/Obsidian Vault   # or "auto" = the vault Obsidian has open (a vault in iCloud is refused)
+  tasks_file: Tugas.md         # new tasks go here as "- [ ] ..."; open "- [ ]" items in ANY note of the vault count
+
 tools:
   enabled: true
-  max_steps: 6                 # tool calls per request
+  max_steps: 8                 # tool calls per request
   # Master allowed every LOCAL folder and app. Cloud-stored files are always off limits:
   allowed_roots: ["/"]
   cloud_roots:                 # blocked (symlinks into these are resolved and blocked too)

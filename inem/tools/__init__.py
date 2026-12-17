@@ -2,7 +2,7 @@ from .base import Plan, Tool, ToolRegistry
 from .policy import PathPolicy, ToolDenied
 
 
-def build_registry(cfg) -> ToolRegistry | None:
+def build_registry(cfg, reminders=None, vault_clock=None) -> ToolRegistry | None:
     tcfg = getattr(cfg, "tools", None)
     if not tcfg or not getattr(tcfg, "enabled", False):
         return None
@@ -11,5 +11,25 @@ def build_registry(cfg) -> ToolRegistry | None:
     policy = PathPolicy(tcfg)
     reg = ToolRegistry()
     reg.add(*make_file_tools(policy, int(getattr(tcfg, "max_read_chars", 6000))), *make_app_tools(policy, tcfg))
+    if reminders is not None:
+        from .reminders import make_reminder_tools
+        reg.add(*make_reminder_tools(reminders))
+    ocfg = getattr(cfg, "obsidian", None)
+    reg.vault = None
+    if ocfg and getattr(ocfg, "enabled", False):
+        from .obsidian import Vault, find_vault, make_obsidian_tools
+        root = find_vault(getattr(ocfg, "vault", "auto"))
+        if root and not policy.is_cloud(root):  # a vault in iCloud stays off limits
+            kw = {"clock": vault_clock} if vault_clock else {}
+            reg.vault = Vault(root, policy, getattr(ocfg, "tasks_file", "Tugas.md"), **kw)
+            reg.add(*make_obsidian_tools(reg.vault, reminders))
+    ccfg = getattr(cfg, "code", None)
+    reg.code = None
+    if ccfg and getattr(ccfg, "enabled", False):
+        from ..config import expand
+        from .code import CodeWorkspace, make_code_tools
+        reg.code = CodeWorkspace(ccfg, policy, expand(getattr(ccfg, "data_dir", "data/code_jobs")),
+                                 list(getattr(tcfg, "secret_name_patterns", [])))
+        reg.add(*make_code_tools(reg.code))
     reg.policy = policy
     return reg

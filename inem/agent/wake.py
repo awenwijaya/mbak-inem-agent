@@ -1,4 +1,9 @@
-"""Wake word ("Mbak Inem") and stop phrase ("cukup, Inem") detection on transcribed or typed text."""
+"""Wake word ("Mbak Inem" or "Inem") and stop phrase ("cukup, Inem") detection on transcribed or typed text.
+
+"Mbak Inem" counts anywhere in the sentence. A bare "Inem" counts when it is used to address her: at the start
+("Inem, buka Chrome", "Halo Inem ...") or at the end ("buka Chrome, Inem"), not when someone talks *about* her
+in the middle of a sentence ("tadi Inem bilang ...").
+"""
 from __future__ import annotations
 
 import re
@@ -10,7 +15,12 @@ _INEM = r"(?:i+ne+m+|inen|inim|inam|enem|ine['’]?m)"
 # Not inside a path / file name / identifier: "~/Projects/mbak-inem/x", "mbak-inem.txt", "mbak_inem".
 WAKE_RE = re.compile(rf"(?<![\w/.~\-]){_MBAK}[\s,]*{_INEM}(?![\w/\-]|\.\w)", re.IGNORECASE)
 STOP_RE = re.compile(rf"^\W*(?:udah\s+|sudah\s+)?cukup\W+(?:{_MBAK}\W*)?{_INEM}\W*(?:\w+\W*){{0,3}}$", re.IGNORECASE)
-_FILLER_RE = re.compile(r"^\W*(?:(?:hai|hei|hey|halo|hallo|oi|eh|ok|oke|nah|tolong dong)\b\W*)*", re.IGNORECASE)
+_FILLERS = r"(?:hai|hei|hey|halo|hallo|oi|eh|ok|oke|nah|tolong dong|ya|yuk)"
+_FILLER_RE = re.compile(rf"^\W*(?:{_FILLERS}\b\W*)*", re.IGNORECASE)
+_INEM_BARE = r"(?:(?:bu|ibu|yu|dik|dek)\s+)?(?:i+ne+m+|ine['’]?m)"  # strict spelling when said without "Mbak"
+_END_WORD = r"(?![\w/\-]|\.\w)"
+BARE_START_RE = re.compile(rf"^\W*(?:{_FILLERS}\W+)*{_INEM_BARE}{_END_WORD}", re.IGNORECASE)
+BARE_END_RE = re.compile(rf"(?:^|(?<=[\s,]))(?<![/.~\-]){_INEM_BARE}[\s.!?…]*$", re.IGNORECASE)
 
 
 @dataclass
@@ -27,7 +37,10 @@ def _tidy(s: str) -> str:
 
 
 def detect_wake(text: str) -> WakeMatch:
-    m = WAKE_RE.search(text or "")
+    text = text or ""
+    if is_stop(text):
+        return WakeMatch(False)  # "cukup, Inem" sends her to standby, it never wakes her
+    m = WAKE_RE.search(text) or BARE_START_RE.search(text) or BARE_END_RE.search(text)
     if not m:
         return WakeMatch(False)
     before, after = text[: m.start()], text[m.end():]

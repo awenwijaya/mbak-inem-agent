@@ -30,6 +30,8 @@ subprocess.run(["mdimport", str(T)], capture_output=True)
 time.sleep(4)  # let Spotlight index the new files
 
 cfg = load_config()
+cfg.obsidian.enabled = False  # never Master's real vault in a test run
+cfg.code.enabled = False
 llm = make_backend(cfg)
 print("model ready:", llm.ensure_ready(print))
 reg = build_registry(cfg)

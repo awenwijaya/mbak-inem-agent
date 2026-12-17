@@ -1,6 +1,6 @@
 """Remove Inem's own words from a transcript heard while she was talking.
 
-Used for the wake reply ("Nggih, Master. Inem siap menerima perintah."): the mic stays open so Master can say
+Used for the wake reply ("Yes Master, ada yang bisa Inem bantu?"): the mic stays open so Master can say
 the command right away; whatever the mic picked up of her voice is aligned against the text she spoke and
 removed, and only Master's words are kept.
 """
@@ -10,7 +10,7 @@ import difflib
 import re
 
 _WORD = re.compile(r"[\w'’]+", re.UNICODE)
-_CALL_WORDS = {"mbak", "mba", "inem", "master", "nggih", "ya", "iya"}
+_CALL_WORDS = {"mbak", "mba", "inem", "master", "nggih", "ya", "iya", "yes"}
 
 
 def _norm(w: str) -> str:

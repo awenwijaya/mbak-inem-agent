@@ -74,6 +74,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .sys { align-self: center; color: var(--muted); font-size: 13px; text-align: center; max-width: 85%; }
 .sys.warn { color: #b0661a; }
 .sys.tool, .sys.memory { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
+.sys.tool { white-space: pre-wrap; text-align: left; }  /* diffs, job results */
 
 /* ---- memory panel ---- */
 aside { width: 320px; border-left: 1px solid #eadfcd; padding: 16px; overflow-y: auto; background: #fffaf1; }

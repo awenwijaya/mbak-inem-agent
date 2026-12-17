@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import datetime as dt
 import difflib
 import re
 import time
@@ -15,14 +16,17 @@ from typing import Callable
 
 from .agent.core import ACTIVE, STANDBY, Agent, Reply
 from .agent.wake import detect_wake
+from .audio.devices import default_input
 from .audio.mic import MicListener, MicUnavailable, input_devices
 from .audio.stt import WhisperSTT, is_garbage
 from .audio.echo import BargeIn, strip_echo
+from .audio.speaker import Enrollment, SpeakerID, level_db
 from .audio.tts import SayTTS, speakable
 from .config import expand, load_persona
 from .llm.openai_compat import make_backend
 from .memory.manager import MemoryManager
 from .tools import build_registry
+from .tools.reminders import ReminderStore, reminder_message
 
 LOGGED = {"reply", "user", "info", "warn", "tool", "memory", "hint"}  # kept for late subscribers (web reload)
 
@@ -34,13 +38,20 @@ class Engine:
         hist = expand(cfg.history.dir) if getattr(cfg.history, "save", False) else None
         mem_cfg = getattr(cfg, "memory", None)
         self.memory = MemoryManager(cfg, self.llm) if mem_cfg and getattr(mem_cfg, "enabled", False) else None
-        self.tools = build_registry(cfg)
+        rcfg = getattr(cfg, "reminders", None)
+        self.reminders = ReminderStore(expand(rcfg.db_path)) if rcfg and getattr(rcfg, "enabled", False) else None
+        self.notify = bool(getattr(rcfg, "notify", True))
+        self.missed_max_s = float(getattr(rcfg, "missed_max_hours", 12)) * 3600
+        self.tools = build_registry(cfg, reminders=self.reminders)
         self.agent = Agent(cfg, self.llm, load_persona(cfg), history_dir=hist, memory=self.memory, tools=self.tools)
         self.tts = SayTTS(cfg)
         if tts is not None:
             self.tts.enabled = tts and self.tts.enabled
         self.stt = WhisperSTT(cfg)
         self.stt_ready = False
+        self.speaker = SpeakerID(cfg)  # only Master's voice counts (after enrollment)
+        self.enrolling: Enrollment | None = None
+        self.ignored = 0  # utterances ignored: other voices, too far away, noise
         self.want_mode = mode or cfg.input.default_mode
         self.input_mode = "text"
         self.muted = False
@@ -69,6 +80,7 @@ class Engine:
         self.stt_exec = ThreadPoolExecutor(1, thread_name_prefix="stt")
         self.work_exec = ThreadPoolExecutor(1, thread_name_prefix="agent")
         self.tts_exec = ThreadPoolExecutor(1, thread_name_prefix="tts")
+        self.spk_exec = ThreadPoolExecutor(1, thread_name_prefix="speaker")
         self.queue: asyncio.Queue = asyncio.Queue()
         self.loop: asyncio.AbstractEventLoop | None = None
         self._tasks: list[asyncio.Task] = []
@@ -99,7 +111,17 @@ class Engine:
         return {"mode": self.agent.mode, "activity": self.activity, "input_mode": self.input_mode,
                 "muted": self.muted, "mic_open": bool(self.mic and self.mic.is_open), "tts": self.tts.enabled,
                 "pending": bool(self.agent.pending), "model_ok": self.model_ok, "model_state": self.model_state,
-                "mic_fail_reason": self.mic_fail_reason, "hearing": bool(self.mic and self.mic.is_open and self.mic.in_speech)}
+                "mic_fail_reason": self.mic_fail_reason, "hearing": bool(self.mic and self.mic.is_open and self.mic.in_speech),
+                "voice_id": self.voice_id, "ignored": self.ignored,
+                "mic_name": getattr(self.mic, "device_name", "") if self.mic and self.mic.is_open else ""}
+
+    @property
+    def voice_id(self) -> str:
+        if self.enrolling:
+            return "enrolling"
+        if not self.speaker.available:
+            return "off"
+        return "on" if self.speaker.ready else "not_enrolled"
 
     def push_state(self, force=False):
         s = self.state()
@@ -124,8 +146,17 @@ class Engine:
             await self.enable_voice()
         else:
             self.info("Mode ketik.")
-        self.info("Inem STANDBY. Panggil 'Mbak Inem' (suara atau ketik) untuk membangunkan.")
-        self._tasks = [asyncio.create_task(c) for c in (self.worker(), self.ticker(), self.mic_watcher())]
+        self.info("Inem STANDBY. Panggil 'Mbak Inem' atau 'Inem' (suara atau ketik) untuk membangunkan.")
+        if self.voice_id == "not_enrolled":
+            self.info("Tips: pakai 'Kenali suara Master' (/enroll) supaya Inem mengabaikan suara orang lain dan TV.")
+        self.code = getattr(self.tools, "code", None) if self.tools else None
+        loops = [self.worker(), self.ticker(), self.mic_watcher()] + \
+            ([self.background_loop()] if self.reminders or self.code else [])
+        loops.append(self.device_watcher())
+        self._tasks = [asyncio.create_task(c) for c in loops]
+        if self.reminders and self.reminders.pending():
+            n = len(self.reminders.pending())
+            self.info(f"{n} pengingat menunggu. Inem akan mengingatkan Master saat waktunya tiba.")
 
     def shutdown(self):
         if getattr(self, "_shut", False):
@@ -137,7 +168,7 @@ class Engine:
             self.mic.stop()
         self.tts.stop()
         self.llm.shutdown()
-        for ex in (self.stt_exec, self.work_exec, self.tts_exec):
+        for ex in (self.stt_exec, self.work_exec, self.tts_exec, self.spk_exec):
             ex.shutdown(wait=False, cancel_futures=True)
 
     # ---- model server: unload when idle, wake on demand -----------------------------------
@@ -205,12 +236,14 @@ class Engine:
                 self.mic.on_level = self._on_level
             if not self.muted and not self.mic.is_open:
                 self.mic.start()
+                self.speaker.device = self.mic.device_name
         except MicUnavailable as e:
             return await self.fallback_to_text(str(e))
         except Exception as e:
             return await self.fallback_to_text(f"mikrofon gagal disiapkan ({type(e).__name__}: {e})")
         self.input_mode, self.mic_fail_reason, self._mic_offer_done = "voice", None, False
-        self.info("Mode suara aktif" + (" (mic di-mute)" if self.muted else ". Mengetik tetap bisa kapan saja."))
+        name = f" lewat {self.mic.device_name}" if self.mic.is_open and self.mic.device_name else ""
+        self.info("Mode suara aktif" + (" (mic di-mute)" if self.muted else f"{name}. Mengetik tetap bisa kapan saja."))
         self.push_state()
 
     async def fallback_to_text(self, reason: str):
@@ -317,21 +350,150 @@ class Engine:
                 audio = audio[max(0, int((bt - 0.6 - t_start) * 16000)):]
             else:
                 prompt = echo  # helps Whisper write her part exactly, so it can be removed
+        if self.enrolling:
+            return await self._enroll_step(audio)
+        # Only Master, close to the Mac: other people, the TV, far-away voices and her own echo are ignored
+        chk = await self.loop.run_in_executor(self.spk_exec, self._check_speaker, audio, t_start, bool(echo))
+        if not chk.accepted:
+            self.ignored += 1
+            self.emit("ignored", reason=chk.reason, score=chk.score)
+            self.push_state()
+            return
         try:
             tr = await self.loop.run_in_executor(self.stt_exec, self.stt.transcribe, audio, prompt)
+            if echo:  # heard while she said the wake reply: keep only Master's words
+                tr.text = strip_echo(tr.text, echo)
+                if not tr.text and prompt and len(audio) / 16000 > 1.5:
+                    # With her sentence as the hint Whisper can write only her part and drop Master's words
+                    # spoken under it; listen once more without the hint.
+                    tr = await self.loop.run_in_executor(self.stt_exec, self.stt.transcribe, audio, None)
+                    tr.text = strip_echo(tr.text, echo) if not is_garbage(tr) else ""
+                    if len(tr.text.split()) < 2:  # a lone leftover is usually her own word misheard
+                        tr.text = ""
+                if not tr.text:
+                    return
         except Exception as e:
             return await self.fallback_to_text(f"pengenalan suara gagal ({type(e).__name__})")
         finally:
             del audio  # standby audio is never kept
-        if echo:  # heard while she said the wake reply: keep only Master's words
-            tr.text = strip_echo(tr.text, echo)
-            if not tr.text:
-                return
-        elif is_garbage(tr):
+        if not echo and is_garbage(tr):
             return
         if self._is_echo(tr.text):
             return
         await self.queue.put((tr.text, "voice"))
+
+    def _check_speaker(self, audio, t_start: float, echo: bool):
+        if not echo:
+            return self.speaker.check(audio)
+        # Heard while she said the wake reply, which only follows a call that already passed this check. Her
+        # voice is mixed into the clip, so judge the voice on what came after she stopped, if there is enough;
+        # otherwise only loudness (Master answering her right away is trusted; Whisper removes her words).
+        e = self._echo
+        end = e[2] if e and e[2] is not None else None
+        if self._barge_t is None:
+            if end is not None:
+                tail = audio[max(0, int((end + 0.3 - t_start) * 16000)):]
+                if len(tail) / 16000 >= self.speaker.short_s + 0.7:  # + VAD's trailing silence
+                    return self.speaker.check(tail, lenient=True)
+            return self.speaker.check(audio, voice=False)
+        return self.speaker.check(audio, lenient=True)  # she was cut off: the clip is (mostly) Master
+
+    # ---- learning Master's voice ---------------------------------------------------------
+    async def start_enrollment(self):
+        if not self.speaker.available:
+            return self.info("Model pengenal suara belum ada (speaker.model_path di config.yaml).")
+        if self.input_mode != "voice" or not (self.mic and self.mic.is_open):
+            return await self.show_and_speak(Reply(
+                "Master, nyalakan mode suara dan buka mic dulu, nggih. Inem perlu mendengar suara Master.", "chat"))
+        self.enrolling = Enrollment()
+        self.push_state()
+        n = len(self.enrolling.phrases)
+        await self.show_and_speak(Reply(
+            f"Nggih, Master. Supaya Inem hanya menuruti suara Master, ucapkan {n} kalimat berikut satu per satu, "
+            f"dengan suara biasa dari tempat Master biasa duduk. Kalimat 1: {self.enrolling.phrase}", "chat"))
+
+    async def cancel_enrollment(self):
+        if self.enrolling:
+            self.enrolling = None
+            self.push_state()
+            await self.show_and_speak(Reply("Nggih, Master. Pengenalan suara dibatalkan, tidak ada yang disimpan.", "chat"))
+
+    async def forget_voice(self):
+        self.speaker.forget()
+        self.push_state()
+        await self.show_and_speak(Reply("Nggih, Master. Suara Master sudah Inem lupakan; sekarang Inem mendengar "
+                                        "semua suara lagi.", "chat"))
+
+    async def _enroll_step(self, audio):
+        en = self.enrolling
+        if len(audio) / 16000 < 1.0:
+            return await self.show_and_speak(Reply(f"Terlalu pendek, Master. Ulangi: {en.phrase}", "chat"))
+        lvl = level_db(audio)
+        if lvl < self.speaker.min_level_db:
+            return await self.show_and_speak(Reply(f"Suaranya terlalu pelan, Master. Ulangi sedikit lebih keras: "
+                                                   f"{en.phrase}", "chat"))
+        emb = await self.loop.run_in_executor(self.spk_exec, self.speaker.embed, audio)
+        del audio  # the recording itself is never kept, only the voiceprint numbers
+        en.embeddings.append(emb)
+        en.levels.append(lvl)
+        if not en.done:
+            return await self.show_and_speak(Reply(f"Bagus. Kalimat {en.index + 1}: {en.phrase}", "chat"))
+        ok, consistency = await self.loop.run_in_executor(self.spk_exec, self.speaker.finish, en)
+        self.enrolling = None
+        self.push_state()
+        if ok:
+            via = f" lewat {self.speaker.device}" if len(self.speaker.prints) > 1 and self.speaker.device else ""
+            await self.show_and_speak(Reply(f"Sudah, Master. Suara Master{via} sudah Inem kenali; mulai sekarang suara "
+                                            "orang lain dan suara latar Inem abaikan.", "chat"))
+        else:
+            await self.show_and_speak(Reply("Maaf, Master, rekamannya kurang konsisten, mungkin ada suara lain atau "
+                                            "ramai. Belum Inem simpan; coba lagi di tempat yang lebih tenang.", "chat"))
+
+    # ---- follow the mic Master picked in macOS (AirPods on -> AirPods, off -> MacBook mic) --------------
+    async def device_watcher(self, poll_s: float = 1.0):
+        seen, count = None, 0
+        while True:
+            await asyncio.sleep(poll_s)
+            m = self.mic
+            if not (m and m.is_open and getattr(m, "follow_system", False)):
+                seen, count = None, 0
+                continue
+            cur = default_input()
+            name = cur[1] if cur else ""
+            if not name or name == m.device_name:
+                seen, count = None, 0
+                continue
+            count = count + 1 if name == seen else 1  # Bluetooth flaps while connecting: must stay for 2 polls
+            seen = name
+            if count >= 2:
+                seen, count = None, 0
+                await self.switch_mic(name)
+
+    async def switch_mic(self, name: str):
+        for _ in range(40):  # a quiet moment: Master not talking, Inem not talking (max ~20 s)
+            if not (self.mic.in_speech or self.activity == "speaking"):
+                break
+            await asyncio.sleep(0.5)
+        if self.muted or not self.mic.is_open or self.input_mode != "voice":
+            return  # Master muted / switched to typing while we waited: leave the mic off
+        if self.enrolling:
+            self.enrolling = None
+            self.emit("hint", text="Mic berganti, jadi pengenalan suara dibatalkan. Ulangi 'Kenali suara Master'.")
+        old = self.mic.device_name
+
+        def reopen():
+            self.mic.stop(wait=True)
+            self.mic.start(grace=8.0)  # Bluetooth mics can send silence for a few seconds while connecting
+        try:
+            await self.loop.run_in_executor(None, reopen)
+        except MicUnavailable as e:
+            return await self.fallback_to_text(str(e))
+        self.speaker.device = self.mic.device_name
+        self.info(f"🎤 Mic pindah: {old or '?'} → {self.mic.device_name or name}")
+        if self.speaker.ready and not self.speaker.enrolled_here:
+            self.emit("hint", text=f"Suara Master belum pernah dikenali lewat {self.mic.device_name}. Kalau Inem tidak "
+                                   "merespons, bilang 'Kenali suara Master' sambil memakai mic ini.")
+        self.push_state()
 
     def _on_level(self, rms: float, prob: float, t: float):  # mic thread, only while listening through her reply
         b = self._barge
@@ -378,6 +540,12 @@ class Engine:
         while True:
             text, src = await self._next_input()
             try:
+                if self.enrolling and src != "voice":
+                    if text.strip().lower() in ("batal", "cancel", "stop"):
+                        await self.cancel_enrollment()
+                    else:
+                        self.emit("hint", text="Inem sedang mengenali suara Master: ucapkan kalimatnya, atau ketik 'batal'")
+                    continue
                 wake = detect_wake(text)
                 if self.agent.mode == STANDBY and not self.agent.pending and not wake.found:
                     if src != "voice":
@@ -495,6 +663,72 @@ class Engine:
             elif self.model_state == "ready":
                 self.model_state = "down"
             await self.check_idle_unload()
+
+
+    # ---- reminders ("Inem, ingatkan aku jam 12 untuk makan siang") ------------------------
+    async def background_loop(self):
+        """Things Inem says on her own: due reminders and finished Claude Code jobs."""
+        while True:
+            await asyncio.sleep(1)
+            try:
+                due = self.reminders.due() if self.reminders else []
+                jobs = self.code.finished() if self.code else []
+            except Exception as e:
+                self.emit("warn", text=f"Pengingat error: {e}")
+                await asyncio.sleep(30)
+                continue
+            for r in due:
+                await self.deliver_reminder(r)
+            for j in jobs:
+                await self.deliver_job(j)
+
+    async def _wait_quiet(self):
+        for _ in range(60):  # don't talk over Master or over her own answer (max ~30 s)
+            busy = self.activity or self.agent.busy or (self.mic and self.mic.is_open and self.mic.in_speech)
+            if not busy:
+                return
+            await asyncio.sleep(0.5)
+
+    async def deliver_job(self, j):
+        said, details = self.code.announcement(j)
+        await self._wait_quiet()
+        if self.notify:
+            self.loop.run_in_executor(None, _notify, "Mbak Inem", said)
+        self.agent.reminded(said, "[Catatan sistem: tugas Claude Code yang Master minta sudah selesai]")
+        self.emit("tool", text=details)
+        self.emit("reply", kind="code", text=said, wave=False)
+        self.push_state()
+        self._hush = False
+        await self.speak(said)
+
+    async def deliver_reminder(self, r):
+        now = self.reminders.now()
+        late_s = (now - r.due).total_seconds()
+        if late_s > self.missed_max_s:  # Inem was off for too long: don't announce it out of the blue
+            self.reminders.mark_missed(r, now)
+            self.info(f"Pengingat terlewat (Inem tidak menyala jam {r.due:%d-%m %H.%M}): {r.text}")
+            return
+        self.reminders.mark_delivered(r, now)  # first, so it is never said twice
+        text = reminder_message(r, now, late=late_s > 120)
+        await self._wait_quiet()
+        if self.notify:
+            self.loop.run_in_executor(None, _notify, "Mbak Inem", text)
+        self.agent.reminded(text)  # becomes ACTIVE so Master can answer without the wake word
+        self.emit("reply", kind="reminder", text=text, wave=False)
+        self.push_state()
+        self._hush = False  # stopping an earlier reply must not silence a reminder that comes later
+        await self.speak(text)
+
+
+def _notify(title: str, text: str):
+    """macOS notification banner (text passed as argv, never interpolated into the script)."""
+    import subprocess
+    try:
+        subprocess.run(["osascript", "-e", "on run argv", "-e", "display notification (item 2 of argv) with title "
+                        "(item 1 of argv) sound name \"Glass\"", "-e", "end run", title, text],
+                       capture_output=True, timeout=10)
+    except Exception:
+        pass
 
 
 def _safe_devices():
