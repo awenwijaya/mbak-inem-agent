@@ -4,7 +4,8 @@ from inem.agent.wake import detect_wake, is_stop
 
 @pytest.mark.parametrize("text", ["Mbak Inem", "mbak inem", "MBAK INEM!", "Mba Inem.", "Mbakinem", "Embak Inem",
                                   "Halo, Mbak Inem", "hei mbak inem", "Mbak Ine'm", "Inem", "Inem!", "halo Inem",
-                                  "Bu Inem"])
+                                  "Bu Inem", "Mbak Inem. Mbak Inem.", "Mbak Inem, Mbak Inem, Mbak Inem",
+                                  "Inem, Inem", "halo Mbak Inem, hai Inem"])
 def test_wake_alone(text):
     w = detect_wake(text)
     assert w.found and w.remainder == ""
@@ -21,6 +22,12 @@ def test_wake_alone(text):
     ("Halo Inem, jam berapa?", "jam berapa?"),
     ("buka Google Chrome, Inem", "buka Google Chrome"),
     ("Inem, gulanya sudah cukup belum?", "gulanya sudah cukup belum?"),
+    # called twice (loud music hid the first call): the extra call is not part of the request
+    ("Mbak Inem. Mbak Inem, putar lagu Kangen", "putar lagu Kangen"),
+    ("Inem, Inem, buka Chrome", "buka Chrome"),
+    ("Mbak Inem, buka Chrome, Inem", "buka Chrome"),
+    ("Mbak Inem, telepon Pak Pinem", "telepon Pak Pinem"),
+    ("Mbak Inem, buka file mbak-inem.txt", "buka file mbak-inem.txt"),
 ])
 def test_wake_with_command(text, rest):
     w = detect_wake(text)

@@ -17,10 +17,11 @@ _VERBS = (
     "ceritain kasih kasihkan berikan sebutkan sebutin rangkum rangkumin ringkas ringkaskan baca bacain bacakan "
     "tampilkan tunjukkan tunjukin cek cekin periksa simpan simpenin unduh download install instal pasang atur "
     "aturkan jadwalkan bantu bantuin rekomendasikan susun susunin daftarkan list "
+    "jeda jedain pause skip mainkan setelin putarin kecilkan kecilin besarkan besarin keraskan kerasin pelankan "
     # English
     "open close create make find search delete remove write note remind send play run start stop set add "
     "change rename move translate calculate explain tell give summarize summarise read show check save "
-    "schedule help recommend"
+    "schedule help recommend pause skip"
 ).split()
 _VERB_RE = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, _VERBS), key=len, reverse=True)) + r")\b", re.I)
 _POLITE = r"(?:tolong|coba|please|pls|mohon|minta|bisa|bisakah|bisa\s+tolong|can\s+you|could\s+you|would\s+you|" \

@@ -81,6 +81,9 @@ class Job:
     announced: bool = False
     ref: str = ""
     state_after: tuple | None = None  # project state when the job ended: undo refuses if it changed since
+    self_update: bool = False  # the project is Inem herself
+    check_ok: bool | None = None  # self-update: new code passed the import + test check (None = not checked)
+    check_out: str = ""
 
 
 class CodeWorkspace:
@@ -98,6 +101,9 @@ class CodeWorkspace:
         self.jobs: list[Job] = []
         self._lock = threading.Lock()
         self.run = subprocess.run  # tests swap this
+        self.self_root: Path | None = None  # Inem's own project (set by SelfUpdater)
+        self.self_system = ""  # extra rules for Claude Code when it works on Inem herself
+        self.checker = None  # () -> (ok, output): checks Inem's own code after a self-update job
 
     # ---- projects ------------------------------------------------------------------
     def projects(self) -> list[Path]:
@@ -121,6 +127,8 @@ class CodeWorkspace:
             p = Path(os.path.expanduser(name)).resolve()
             if not p.is_dir():
                 raise ValueError(f"folder {name} tidak ada")
+            if p == self.self_root:
+                return p
             if not self.in_roots(p) or p in self.roots:
                 raise ToolDenied(f"{_short(p)} bukan folder project yang diizinkan ({', '.join(map(_short, self.roots))})")
             return p
@@ -271,9 +279,13 @@ class CodeWorkspace:
         if any(j.status == "running" for j in self.jobs):
             raise ValueError("Claude Code masih mengerjakan tugas lain; tunggu selesai dulu")
 
-    def command(self, task: str) -> list[str]:
+    def is_self(self, p: Path) -> bool:
+        return self.self_root is not None and Path(p).resolve() == self.self_root
+
+    def command(self, task: str, self_update: bool = False) -> list[str]:
+        system = CLAUDE_SYSTEM + (" " + self.self_system if self_update and self.self_system else "")
         cmd = [self.binary, "-p", task, "--output-format", "json", "--permission-mode", "acceptEdits",
-               "--append-system-prompt", CLAUDE_SYSTEM, "--allowedTools", *self.allowed,
+               "--append-system-prompt", system, "--allowedTools", *self.allowed,
                "--disallowedTools", "Bash(git commit:*)", "Bash(git push:*)", "Bash(git add:*)", "Bash(rm:*)",
                "WebFetch", "WebSearch",
                *[f"{tool}(**/{pat})" for pat in self.secret_patterns for tool in ("Read", "Edit", "Write")]]
@@ -284,7 +296,7 @@ class CodeWorkspace:
     def delegate(self, a) -> str:
         p = self.find_project(a["project"])
         task = a["task"].strip()
-        j = Job(len(self.jobs) + 1, p, task, time.time())
+        j = Job(len(self.jobs) + 1, p, task, time.time(), self_update=self.is_self(p))
         j.backup_dir = self.data_dir / f"job-{dt.datetime.now():%Y%m%d-%H%M%S}-{j.id}"
         j.backup_dir.mkdir(parents=True, exist_ok=True)
         j.snapshot = _git(p, "stash", "create").strip() or _git(p, "rev-parse", "HEAD").strip()
@@ -308,7 +320,7 @@ class CodeWorkspace:
     def _run_job(self, j: Job):
         env = {**os.environ, "PATH": "/opt/homebrew/bin:/usr/local/bin:" + os.environ.get("PATH", "/usr/bin:/bin")}
         try:
-            r = self.run(self.command(j.task), cwd=str(j.project), capture_output=True, text=True,
+            r = self.run(self.command(j.task, j.self_update), cwd=str(j.project), capture_output=True, text=True,
                          timeout=self.timeout_s, env=env, stdin=subprocess.DEVNULL)
             (j.backup_dir / "claude-output.json").write_text(r.stdout + ("\n" + r.stderr if r.stderr else ""))
             try:
@@ -336,6 +348,11 @@ class CodeWorkspace:
             j.files_changed = sorted(set(diff) | (after - set(j.untracked_before)) | touched)
         except Exception:
             j.files_changed = []
+        if j.self_update and status == "done" and j.files_changed and self.checker:
+            try:
+                j.check_ok, j.check_out = self.checker()
+            except Exception as e:
+                j.check_ok, j.check_out = False, f"pemeriksaan gagal dijalankan: {type(e).__name__}: {e}"
         try:
             j.state_after = self._state(j.project)
         except Exception:
@@ -371,6 +388,8 @@ class CodeWorkspace:
     def announcement(self, j: Job) -> tuple[str, str]:
         """(spoken text, details shown on screen)"""
         n = len(j.files_changed)
+        if j.self_update and j.status == "done" and n:
+            return self._self_announcement(j)
         if j.status == "done":
             said = (f"Master, Claude Code sudah selesai mengerjakan tugas di project {j.project.name}, "
                     f"{n} file berubah. {j.summary}").strip()
@@ -382,6 +401,27 @@ class CodeWorkspace:
         details = (f"Claude Code tugas #{j.id} ({j.status}) di {_short(j.project)}\nFile berubah:\n{files}\n"
                    f"Batalkan semua: bilang 'batalkan perubahan terakhir'.{resume}")
         return said, details
+
+    def _self_announcement(self, j: Job) -> tuple[str, str]:
+        from ..selfupdate import SelfUpdater
+        n = len(j.files_changed)
+        risky = SelfUpdater.sensitive(j.files_changed)
+        warn = f" Perhatian: file aturan keamanan ikut berubah: {', '.join(Path(f).name for f in risky)}." if risky else ""
+        if j.check_ok:
+            said = (f"Master, pembaruan diri Inem sudah selesai, {n} file berubah, dan semua test lulus. {j.summary}{warn} "
+                    "Mau Inem restart sekarang supaya versi baru dipakai? Jawab 'ya, lanjut'.")
+        else:
+            said = (f"Master, Claude Code sudah mengubah kode Inem, tapi pemeriksaannya gagal, jadi versi baru belum Inem "
+                    f"pakai.{warn} Bilang 'batalkan perubahan terakhir' untuk membatalkan, atau minta Inem "
+                    "memperbaikinya lagi.")
+        files = "\n".join(f"  {f}" + ("  ⚠ keamanan" if f in risky else "") for f in j.files_changed[:30])
+        resume = f"\nLanjutkan sendiri di terminal: cd {_short(j.project)} && claude --resume {j.session_id}" \
+            if j.session_id else ""
+        details = (f"Pembaruan diri (Claude Code tugas #{j.id}) di {_short(j.project)}\nFile berubah:\n{files}\n"
+                   f"Pemeriksaan: {'lulus' if j.check_ok else 'GAGAL'}: {j.check_out}\n"
+                   f"Lihat perubahannya: cd {_short(j.project)} && git diff {j.ref}\n"
+                   f"Batalkan semua: bilang 'batalkan perubahan terakhir'.{resume}")
+        return said.replace("  ", " ").strip(), details
 
     def status(self, a) -> str:
         if not self.jobs:

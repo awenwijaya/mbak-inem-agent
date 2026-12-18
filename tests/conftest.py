@@ -44,6 +44,10 @@ def cfg(tmp_path):
     c.obsidian.vault = str(tmp_path / "vault")  # never Master's real Obsidian vault (absent = tools off)
     c.llm.auto_start = False  # tests must never launch the real 48 GB model
     c.speaker.voiceprint = "/nonexistent/inem-test/voiceprint.npz"  # never use Master's real voiceprint
+    c.spotify.enabled = False  # never control Master's real Spotify (tests build fakes explicitly)
+    c.spotify.token_file = str(tmp_path / "spotify_token.json")
+    c.self_update.root = str(tmp_path / "inem-self")  # never Inem's real code (test_selfupdate builds a fake one)
+    c.self_update.state_dir = str(tmp_path / "self_update")
     return c
 
 

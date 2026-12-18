@@ -14,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
-from .agent.core import ACTIVE, STANDBY, Agent, Reply
+from .agent.core import ACTIVE, STANDBY, Agent, Pending, Reply
 from .agent.wake import detect_wake
 from .audio.devices import default_input
 from .audio.mic import MicListener, MicUnavailable, input_devices
@@ -42,7 +42,12 @@ class Engine:
         self.reminders = ReminderStore(expand(rcfg.db_path)) if rcfg and getattr(rcfg, "enabled", False) else None
         self.notify = bool(getattr(rcfg, "notify", True))
         self.missed_max_s = float(getattr(rcfg, "missed_max_hours", 12)) * 3600
-        self.tools = build_registry(cfg, reminders=self.reminders)
+        from .spotify import build_service
+        self.spotify = build_service(cfg)  # None unless spotify.enabled
+        self._duck_want = False
+        self.music_follow_up_s = float(getattr(getattr(cfg, "spotify", None), "follow_up_s", 10) or 0)
+        self.tools = build_registry(cfg, reminders=self.reminders, spotify=self.spotify)
+        self.selfupdate = getattr(self.tools, "selfupdate", None) if self.tools else None
         self.agent = Agent(cfg, self.llm, load_persona(cfg), history_dir=hist, memory=self.memory, tools=self.tools)
         self.tts = SayTTS(cfg)
         if tts is not None:
@@ -150,6 +155,7 @@ class Engine:
         if self.voice_id == "not_enrolled":
             self.info("Tips: pakai 'Kenali suara Master' (/enroll) supaya Inem mengabaikan suara orang lain dan TV.")
         self.code = getattr(self.tools, "code", None) if self.tools else None
+        self.selfupdate = getattr(self.tools, "selfupdate", None) if self.tools else None
         loops = [self.worker(), self.ticker(), self.mic_watcher()] + \
             ([self.background_loop()] if self.reminders or self.code else [])
         loops.append(self.device_watcher())
@@ -157,6 +163,11 @@ class Engine:
         if self.reminders and self.reminders.pending():
             n = len(self.reminders.pending())
             self.info(f"{n} pengingat menunggu. Inem akan mengingatkan Master saat waktunya tiba.")
+        from .selfupdate import SelfUpdater
+        SelfUpdater.mark_healthy()  # after a self-update restart: tells the guard this version came up fine
+        res = self.selfupdate.pop_result() if self.selfupdate else None
+        if res:
+            self._tasks.append(asyncio.create_task(self._announce_update(res)))
 
     def shutdown(self):
         if getattr(self, "_shut", False):
@@ -167,6 +178,11 @@ class Engine:
         if self.mic:
             self.mic.stop()
         self.tts.stop()
+        if self.spotify:
+            try:
+                self.spotify.ducker.restore()  # never leave Master's music turned down
+            except Exception:
+                pass
         self.llm.shutdown()
         for ex in (self.stt_exec, self.work_exec, self.tts_exec, self.spk_exec):
             ex.shutdown(wait=False, cancel_futures=True)
@@ -557,12 +573,23 @@ class Engine:
                     asyncio.ensure_future(self.wake_model())  # load while she answers the call
                 self.emit("user", text=text, source=src)
                 await self.process(text, src)
+                if self.spotify:
+                    await self._after_music(self.agent.mode == ACTIVE)
                 await self.after_turn()
+                if self.selfupdate and self.selfupdate.requested:
+                    await self.restart_self()
             except Exception as e:  # keep the loop alive no matter what
                 self.emit("warn", text=f"Ada error: {type(e).__name__}: {e}")
                 self.agent.set_busy(False)
             finally:
                 self.push_state()
+
+    async def _after_music(self, active: bool):
+        """A music command ran: keep the song turned down while Inem listens a few seconds for the next command
+        ("lagu berikutnya", "kecilkan volume", "buka Chrome" ...), then STANDBY gives Master's volume back."""
+        ran = await self.loop.run_in_executor(None, self.spotify.ducker.after_reply, active)
+        if ran and active and self.music_follow_up_s > 0:
+            self.agent.follow_up(self.music_follow_up_s)
 
     async def after_turn(self):
         new = await self.loop.run_in_executor(self.work_exec, self.agent.post_turn)
@@ -591,6 +618,8 @@ class Engine:
                 if pending:
                     await pending
                 self.emit("reply", kind=reply.kind, text=reply.text, wave=reply.wave)
+                if reply.kind == "wake" and self.spotify and self.spotify.ducker.enabled:
+                    self.loop.run_in_executor(None, self.spotify.ducker.duck)  # hear Master's command over the music
                 if reply.kind == "ack":
                     pending = asyncio.create_task(self.speak(reply.text))  # say it while the task runs
                     self.activity = "working"
@@ -642,11 +671,23 @@ class Engine:
     async def ticker(self):
         while True:
             await asyncio.sleep(0.25)
-            if self.typing or (self.mic and self.mic.is_open and self.mic.in_speech):
+            if self.typing:
                 self.agent.touch()
+            elif self.mic and self.mic.is_open and self.mic.in_speech:
+                self.agent.keep_alive()
             if self.agent.check_timeout():
                 self.emit("hint", text="Inem kembali STANDBY, panggil 'Mbak Inem' kalau perlu")
+            self._update_duck()
             self.push_state()
+
+    def _update_duck(self):
+        """Spotify quieter while Inem is ACTIVE or speaking, Master's volume again in STANDBY."""
+        if not self.spotify or not self.spotify.ducker.enabled:
+            return
+        want = self.agent.mode == ACTIVE or self.activity == "speaking"
+        if want != self._duck_want:
+            self._duck_want = want
+            self.loop.run_in_executor(None, self.spotify.ducker.update, want)
 
     async def mic_watcher(self):
         while True:
@@ -689,12 +730,40 @@ class Engine:
                 return
             await asyncio.sleep(0.5)
 
+    async def restart_self(self):
+        """Master approved a restart (new code after a self-update): clean shutdown, then the guard takes over."""
+        self.emit("info", text="Inem restart untuk memakai kode terbaru...")
+        await asyncio.sleep(0.3)  # let the front-ends show it
+        self.shutdown()
+        from . import instance
+        instance.release()  # the new Inem takes the lock
+        self.selfupdate.exec_restart()
+
+    async def _announce_update(self, res: dict):
+        text = self.selfupdate.result_message(res)
+        await self._wait_quiet()
+        self.agent.reminded(text, "[Catatan sistem: Inem baru saja restart setelah pembaruan diri]")
+        if res.get("status") != "ok" and self.notify:
+            self.loop.run_in_executor(None, _notify, "Mbak Inem", text)
+        self.emit("reply", kind="code", text=text, wave=False)
+        self.push_state()
+        await self.speak(text)
+
     async def deliver_job(self, j):
         said, details = self.code.announcement(j)
         await self._wait_quiet()
         if self.notify:
             self.loop.run_in_executor(None, _notify, "Mbak Inem", said)
         self.agent.reminded(said, "[Catatan sistem: tugas Claude Code yang Master minta sudah selesai]")
+        if self.selfupdate and j.self_update and j.check_ok and not self.agent.pending:
+            su = self.selfupdate
+
+            def go():  # "ya, lanjut" right after the announcement: restart into the new version
+                if su.running_job():
+                    return "Maaf, Master, Claude Code masih bekerja, jadi Inem belum restart."
+                su.request_restart(j.task[:80])
+                return "Yes, Master. Inem restart sekarang, kira-kira setengah menit."
+            self.agent.pending = Pending(said, go)
         self.emit("tool", text=details)
         self.emit("reply", kind="code", text=said, wave=False)
         self.push_state()

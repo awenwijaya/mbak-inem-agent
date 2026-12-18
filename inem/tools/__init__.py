@@ -2,7 +2,7 @@ from .base import Plan, Tool, ToolRegistry
 from .policy import PathPolicy, ToolDenied
 
 
-def build_registry(cfg, reminders=None, vault_clock=None) -> ToolRegistry | None:
+def build_registry(cfg, reminders=None, vault_clock=None, spotify=None) -> ToolRegistry | None:
     tcfg = getattr(cfg, "tools", None)
     if not tcfg or not getattr(tcfg, "enabled", False):
         return None
@@ -31,5 +31,16 @@ def build_registry(cfg, reminders=None, vault_clock=None) -> ToolRegistry | None
         reg.code = CodeWorkspace(ccfg, policy, expand(getattr(ccfg, "data_dir", "data/code_jobs")),
                                  list(getattr(tcfg, "secret_name_patterns", [])))
         reg.add(*make_code_tools(reg.code))
+    reg.selfupdate = None
+    sucfg = getattr(cfg, "self_update", None)
+    if reg.code is not None and reg.code.claude_enabled and sucfg and getattr(sucfg, "enabled", False):
+        from ..selfupdate import SelfUpdater, make_self_tools
+        reg.selfupdate = SelfUpdater(reg.code, cfg)
+        reg.add(*make_self_tools(reg.selfupdate))
+    reg.spotify = None
+    if spotify is not None:
+        from .spotify import make_spotify_tools
+        reg.spotify = spotify
+        reg.add(*make_spotify_tools(spotify))
     reg.policy = policy
     return reg

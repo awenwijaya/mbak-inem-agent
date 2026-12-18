@@ -57,6 +57,8 @@ class OpenAICompatBackend(LLMBackend):
                 if not self._can_start() or not self.ensure_ready(self.on_status):
                     raise
                 r = self._post(body)
+            if r.status_code == 503 and self._wait_loaded():
+                r = self._post(body)
         except httpx.HTTPError as e:
             raise LLMUnavailable(f"tidak bisa menghubungi server model ({type(e).__name__})") from e
         finally:
@@ -69,6 +71,12 @@ class OpenAICompatBackend(LLMBackend):
             raise LLMUnavailable("jawaban server model tidak bisa dibaca") from e
         return LLMResult(content=(m.get("content") or "").strip(), tool_calls=m.get("tool_calls") or [],
                          timings=r.json().get("timings", {}))
+
+    def _wait_loaded(self, timeout_s: float = 180) -> bool:
+        """llama-server answers 503 while it is still loading the model: wait for it instead of giving up."""
+        if self.on_status:
+            self.on_status("Otak Inem masih bersiap, sebentar ya, Master...")
+        return llama_server.wait_healthy(self, self._proc, timeout_s=timeout_s)
 
     def health(self) -> bool:
         path = "/health" if self.kind == "llamacpp" else "/v1/models"

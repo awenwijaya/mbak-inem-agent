@@ -96,3 +96,51 @@ def test_long_conversation_stays_consistent(cfg, clock):
         assert a.mode == ACTIVE
     assert len(a.history) <= 2 * a.max_turns
     assert a.build_messages("x", False)[0]["role"] == "system"  # persona always first
+
+
+# ---- short follow-up window after a music command --------------------------------------------------------
+def test_follow_up_window_is_short_then_normal_again(cfg, clock):
+    a = make(cfg, clock)
+    a.mode = ACTIVE
+    a.follow_up(10)
+    clock.advance(9.9)
+    assert not a.check_timeout()
+    clock.advance(0.2)
+    assert a.check_timeout() and a.mode == STANDBY
+    a.mode = ACTIVE
+    a.touch()
+    clock.advance(20)
+    assert not a.check_timeout()  # the normal 30 s window again
+
+
+def test_speech_heard_at_the_end_of_the_window_is_not_cut_off(cfg, clock):
+    a = make(cfg, clock)
+    a.mode = ACTIVE
+    a.follow_up(10)
+    clock.advance(9)
+    a.keep_alive()  # Master starts talking just before the window ends
+    clock.advance(1.4)
+    assert not a.check_timeout()
+    clock.advance(0.2)
+    assert a.check_timeout()
+
+
+def test_music_heard_as_speech_cannot_keep_her_active_forever(cfg, clock):
+    a = make(cfg, clock)
+    a.mode = ACTIVE
+    a.follow_up(10)
+    for i in range(200):  # the song sounds like speech to the VAD, every 0.25 s
+        clock.advance(0.25)
+        a.keep_alive()
+        if a.check_timeout():
+            break
+    assert a.mode == STANDBY and i * 0.25 <= 10 + 6 + 1.5
+
+
+def test_new_input_ends_the_short_window(cfg, clock):
+    a = make(cfg, clock, replies=["Ibu kotanya Jakarta, Master."])
+    a.mode = ACTIVE
+    a.follow_up(10)
+    list(a.handle("apa ibu kota Indonesia?"))
+    clock.advance(15)
+    assert not a.check_timeout()

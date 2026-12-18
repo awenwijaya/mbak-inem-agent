@@ -19,7 +19,7 @@ STYLE = Style.from_dict({
     "tb.mic": "bg:#2a1a1a #ff6b6b bold", "tb.muted": "bg:#2a1a1a #aaaaaa",
 })
 
-HELP = ("Perintah: /voice  /text  /mute  /unmute  /tts on|off  /standby  /status  /quit\n"
+HELP = ("Perintah: /voice  /text  /mute  /unmute  /tts on|off  /standby  /status  /restart  /quit\n"
         "Ingatan: /memory [cari]  /forget <nomor...>|all   (atau bilang \"ingat ya, ...\" / \"lupakan soal ...\")\n"
         "Suara Master: /enroll (kenali suara Master, abaikan orang lain)  /enroll batal  /enroll lupa\n"
         "Shortcut: Ctrl-T ganti suara/ketik · Ctrl-G mute mic · Ctrl-X hentikan Inem bicara · Ctrl-D keluar")
@@ -150,6 +150,10 @@ class TerminalApp:
                 await e.start_enrollment()
         elif cmd == "cancel":
             e.cancel_pending()
+        elif cmd == "restart":
+            if not e.selfupdate:
+                return e.info("Restart diri dimatikan (self_update.enabled / code.claude_enabled di config.yaml).")
+            await e.submit("Mbak Inem, restart", "text")  # same path as asking her: confirm, check, restart
         elif cmd == "standby":
             e.go_standby()
         elif cmd == "status":

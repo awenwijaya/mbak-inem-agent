@@ -13,13 +13,13 @@ She speaks Indonesian, answers to "Mbak Inem" / "Inem", and calls you "Master".
 - **Follows the macOS input device** live (e.g. AirPods on/off)
 - **Long-term memory** in local SQLite, with automatic fact extraction and voice-confirmed deletion
 - **Tools**: files (Spotlight search, read PDF/Word/text), apps, Apple Notes/Reminders (On My Mac only),
-  spoken reminders, Obsidian tasks, small code edits, shell commands; destructive actions always need confirmation
+  spoken reminders, Obsidian tasks, small code edits, shell commands, **Spotify**; destructive actions always need confirmation
 - **Safety rules in code**: cloud folders and secrets are never touched, confirmations come from code, and she
   can't claim a tool ran when it didn't
 - **Three front-ends** sharing one runtime: terminal, localhost web UI with an animated avatar, and a menu bar app
 
 Status: Stages 0–5 done (model + benchmark, terminal voice, memory, tools, web UI, menu bar app), plus voice ID,
-mic following, spoken reminders, Obsidian tasks and code tools. See `bench/STAGE0.md` for model benchmarks.
+mic following, spoken reminders, Obsidian tasks, code tools and Spotify. See `bench/STAGE0.md` for model benchmarks.
 
 ## Requirements
 - Apple Silicon Mac (built on M1 Max, 64 GB), macOS with the **Damayanti** (id_ID) voice
@@ -68,7 +68,7 @@ The first time you use voice, macOS asks to allow the **terminal app** to use th
 | anything else in STANDBY | ignored (standby audio is never saved or shown) |
 
 Shortcuts: **Ctrl-T** voice/typing · **Ctrl-G** mute mic · **Ctrl-X** stop her talking · **Ctrl-D** quit.
-Commands: `/voice /text /mute /unmute /tts on|off /standby /status /quit`.
+Commands: `/voice /text /mute /unmute /tts on|off /standby /status /restart /quit`.
 
 If there is no microphone, permission is denied, or speech recognition fails, she switches to typing,
 says why, and offers to go back to voice when the mic is back.
@@ -138,6 +138,11 @@ Stored only in `data/memory.db` (SQLite, full-text search).
 | "di app.py ganti teks X jadi Y", "ubah port di config jadi 9000" | `read_code` + `edit_file` (local, diff on screen) | **yes** |
 | "pakai Claude Code: di project mbak inem tambahkan fitur ..." | `delegate_to_claude` (background) | **yes** |
 | "batalkan perubahan terakhir" | `undo_code_change` | **yes** |
+| "Inem, perbarui dirimu: ...", "tambahkan fitur ke Inem ..." | `improve_self` (Claude Code on Inem herself, see below) | **yes** |
+| "restart", "kembalikan Inem ke versi sebelumnya" | `restart_self`, `rollback_self` | **yes** |
+| "putar lagu Kangen Dewa 19", "putar playlistku Kerja", "putar lagu yang aku suka" | `spotify_play` (see Spotify below) | no |
+| "pause lagunya", "lagu berikutnya", "kecilkan volume", "simpan lagu ini" | `spotify_control` | no |
+| "lagu apa ini?", "playlist aku apa saja?" | `spotify_now_playing`, `spotify_playlists` | no |
 | "buat pengingat di aplikasi Reminders ..." | `create_reminder` (Apple Reminders, **On My Mac** only) | no |
 | "buat file X" | `create_file` | only if it would overwrite |
 | "tambahkan ... ke file X" | `append_file` | **yes** |
@@ -199,6 +204,59 @@ Two ways, the model picks (or Master says "pakai Claude Code"):
 - "Batalkan perubahan terakhir" undoes the last edit, or the whole Claude Code job (tracked files back to the
   snapshot, untracked files restored, new files moved to `data/code_jobs/.../removed-new-files`, nothing deleted).
 - Turn Claude Code off with `code.claude_enabled: false` (local edits keep working).
+
+### Improving herself
+Master can tell Inem to change **her own code**: "Inem, perbarui dirimu: kalau aku bilang 'mode fokus', pause
+Spotify dan matikan notifikasi", "tambahkan fitur ke Inem ...", "perbaiki dirimu supaya ...".
+1. `improve_self` hands it to Claude Code (the same as "pakai Claude Code" above: always asks first, because Inem's
+   code is sent to Anthropic and uses Master's Claude quota; git snapshot first). Claude Code gets extra rules for
+   working on Inem: run the tests, don't weaken the safety rules unless Master asked, don't touch `data/`.
+2. When it is done, Inem checks the new code **in code**: every module must import and the whole pytest suite must
+   pass. She says what changed (and names safety files that changed, e.g. `policy.py`) and asks *"Mau Inem restart
+   sekarang?"*. Nothing new runs before Master says **"ya, lanjut"**. If the check fails she says so; "batalkan
+   perubahan terakhir" undoes it.
+3. **Restart** ("ya, lanjut", "Inem, restart", `/restart`): she checks again, shuts down cleanly and replaces her
+   process (same PID: the menu bar app, terminal and mic permission stay) with a small guard that comes from the
+   old code. It starts the new version and waits until it is fully up (`self_update.health_timeout_s`). If the new
+   version crashes or hangs, the guard **puts the old code back and starts it**, and Inem tells Master. Nothing is
+   deleted: the replaced version is kept in a git ref `refs/inem/replaced-*` and in `data/code_jobs/.../replaced-*`.
+4. "Kembalikan Inem ke versi sebelumnya" (`rollback_self`) undoes the last update that is already in use, then
+   restarts.
+After a restart the model is loaded again (a few seconds to ~30 s) and an open web UI tab needs a reload. Turn it
+off with `self_update.enabled: false`.
+
+### Spotify
+Two parts:
+- **Control (local, no setup):** play/pause, next/previous, replay, volume, shuffle/repeat and "lagu apa ini?" drive
+  the Spotify app on this Mac through AppleScript. macOS asks once to let Terminal / "Mbak Inem" control Spotify.
+- **Finding music (Spotify Web API, one-time setup):** search and play a song/artist/album/playlist, Master's own
+  playlists, Liked Songs, the queue, and "simpan lagu ini" (like). Without it, "putar lagu X" only opens Spotify's
+  search page for X. Search words go to Spotify; the token stays in `data/spotify_token.json` (chmod 600, git-ignored,
+  blocked for Inem's file tools). No client secret is used (PKCE).
+
+Setup (once, needs Spotify Premium for the app owner, which is Spotify's rule for personal apps):
+1. Go to https://developer.spotify.com/dashboard → *Create app*. Any name/description. Redirect URI exactly
+   `http://127.0.0.1:8898/callback` (Spotify no longer accepts `localhost`). API: *Web API*. Save.
+2. Copy the app's **Client ID** into `config.yaml` → `spotify.client_id` (or pass `--client-id`).
+3. `.venv/bin/python -m inem.spotify login` → the browser opens, log in, *Agree*. Done.
+   Also: `python -m inem.spotify status | devices | logout`.
+
+How it behaves:
+- **Instant commands:** clear music phrases ("pause lagunya", "lagu berikutnya", "volume 40", "lagu apa ini?",
+  "putar lagu Dan Sheila on 7", "tambahkan lagu X ke antrean") are recognised in code and run at once, without the
+  model, even while the model is unloaded. Vague requests ("putar lagu yang enak buat kerja") go to the model,
+  which picks a search. Turn off with `spotify.fast_commands: false`.
+- **Music turns down while Inem is ACTIVE** (`spotify.duck_volume`, default 25%), so she hears Master's command
+  over the music, also a song she just started. It goes back to Master's volume when she returns to STANDBY. If
+  Master changed the volume meanwhile, she leaves it. `0` turns this off. Quitting Inem always puts the volume back.
+- **Follow-up commands:** after a music command she keeps listening for `spotify.follow_up_s` (default 10 s) with
+  the music down, so Master can go on without the wake word ("putar lagu Kangen" → "lagu berikutnya" → "buka
+  Chrome"). Then she goes to STANDBY and the music comes back up. A volume command ("kecilkan volume") is applied
+  right away so Master hears it. Calling twice ("Mbak Inem. Mbak Inem.") counts as one call.
+- Songs play on this Mac's Spotify app (started in the background if closed). A song plays within its album, so
+  music continues afterwards; "lagu-lagu Tulus" plays the artist.
+- Spotify's personal-app API in 2026: search returns at most 10 results and "artist top tracks" no longer exists,
+  so artists are played as the artist itself.
 
 ## Web UI (Stage 4)
 `python -m inem --web` runs the same Inem (same mic, wake word, memory, tools and confirmations) with a page
@@ -272,7 +330,9 @@ inem/agent/    state machine, wake word, command/question rules, "Yes, Master" e
 inem/audio/    mic + Silero VAD, mlx-whisper, macOS say, echo removal, speaker ID, input-device following
 inem/memory/   SQLite memory store, extraction, CLI
 inem/tools/    path policy (cloud/secrets), file/app/notes/reminders/shell, Obsidian and code tools
+inem/spotify/  Spotify app control (AppleScript), Web API + PKCE login, fast music commands, volume ducking
 inem/engine.py the runtime shared by all front-ends (mic, STT, TTS, agent, events)
+inem/selfupdate.py  self-improvement: check new code, restart guard, rollback
 inem/ui/       terminal UI
 inem/web/      localhost web UI (FastAPI + WebSocket, static page, no CDN)
 inem/menubar/  menu bar app (PyObjC), login item, menu/icon state

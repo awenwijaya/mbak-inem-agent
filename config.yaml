@@ -108,6 +108,11 @@ code:                          # "ubah kode ..." : small changes locally, big on
     - "Bash(python -m pytest:*)"
     - "Bash(.venv/bin/python -m pytest:*)"
 
+self_update:                   # "Inem, perbarui dirimu: ..." : Claude Code changes Inem's own code (needs code.claude_enabled)
+  enabled: true                # after the job: import + pytest check, then Inem asks before restarting into the new version
+  health_timeout_s: 300        # the new version must be fully up within this (model load included), else back to the old one
+  test_timeout_s: 600
+
 obsidian:                      # Master's tasks: "ada tugas baru ..." is written here, "ada tugas apa?" is read from here
   enabled: true
   vault: ~/Documents/Obsidian Vault   # or "auto" = the vault Obsidian has open (a vault in iCloud is refused)
@@ -145,7 +150,8 @@ tools:
     - ~/Library/Messages
     - ~/Library/Mail
   secret_name_patterns: [".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", "id_ecdsa*",
-                         "*.keychain-db", "credentials.json", "Login Data", "Cookies"]
+                         "*.keychain-db", "credentials.json", "Login Data", "Cookies",
+                         "spotify_token.json"]
   no_write_roots: [/System, /usr, /bin, /sbin, /private/etc, /private/var/db, /Library]   # never modified, even with confirmation
   max_read_chars: 6000
   notes_account_names: ["On My Mac"]       # Master chose: Apple Notes/Reminders, local account only
@@ -153,6 +159,20 @@ tools:
   shell:
     enabled: true              # always asks "ya, lanjut" first and shows the exact command
     timeout_s: 30
+
+spotify:
+  enabled: true
+  # Playback control (play/pause/next/volume/shuffle/"lagu apa ini") uses the Spotify app via AppleScript: local,
+  # no setup. Searching songs, Master's playlists, Liked Songs, the queue and "like" use the Spotify Web API:
+  # one-time setup, see README "Spotify". Search words go to Spotify; nothing else leaves the Mac.
+  client_id: ""              # Client ID of Master's own app on developer.spotify.com (Personal tier, PKCE: no secret)
+  redirect_port: 8898        # register exactly http://127.0.0.1:8898/callback as Redirect URI in that app
+  token_file: data/spotify_token.json   # chmod 600, git-ignored, blocked for Inem's file tools
+  fast_commands: true        # clear music commands run in code at once, without waiting for the model
+  duck_volume: 25            # music volume (%) while Inem is ACTIVE (listening/speaking); Master's volume in STANDBY. 0 = off
+  follow_up_s: 10            # after a music command Inem keeps listening this long (music down) for the next command
+                             # without "Mbak Inem", then STANDBY and the music is back up. 0 = normal standby_timeout_s
+  volume_step: 15            # "besarkan / kecilkan volume"
 
 avatar:
   path: assets/avatar/inem.png            # Master's image (never edited; original kept in assets/avatar/original/)

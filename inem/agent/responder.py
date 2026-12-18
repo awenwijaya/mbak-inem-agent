@@ -36,12 +36,13 @@ SAVE_CORRECTION = "Koreksi, Master: tadi sebenarnya belum ada yang tersimpan di 
 # The model claiming an action is done (only believable if a tool really ran).
 _DONE_RE = re.compile(
     r"\b(?:sudah|udah|telah|berhasil|sukses)\s+(?:inem\s+|saya\s+|aku\s+)?(?:di|ter)?"
-    r"(?:buka|bukakan|bukain|tutup|buat|bikin|hapus|pindah|simpan|catat|jalankan|jalanin|kirim|ganti|ubah|tulis|setel|atur)\w*"
+    r"(?:buka|bukakan|bukain|tutup|buat|bikin|hapus|pindah|simpan|catat|jalankan|jalanin|kirim|ganti|ubah|tulis|setel|atur|putar|puter|jeda|pause|lanjutkan)\w*"
+    r"|\b(?:sedang|sekarang|kini)\s+(?:inem\s+)?(?:memutar|diputar|menjeda|dijeda)\b"
     r"|\b(?:opened|created|deleted|moved|saved|launched|have done|it's done)\b", re.I)
 # User requests that need a real tool to be done.
 ACTION_RE = re.compile(
     r"\b(?:buka\w*|open|tutup\w*|close|quit|catat\w*|notes?|reminders?|pengingat|ingetin|ingatkan|ingatin|remind|"
-    r"hapus\w*|delete|remove|pindah\w*|move|rename|ganti\s+nama|jalankan|jalanin|run|simpan\w*|save|"
+    r"hapus\w*|delete|remove|pindah\w*|move|rename|ganti\s+nama|jalankan|jalanin|run|simpan\w*|save|putar\w*|puter\w*|spotify|pause|jeda\w*|play|skip|volume|playlist|"
     r"(?:buat|bikin)\w*\s+(?:file|folder|catatan|pengingat|reminder)|cari\w*\s+file|search\s+(?:for\s+)?files?)\b", re.I)
 
 

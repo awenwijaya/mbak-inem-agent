@@ -36,6 +36,20 @@ def _tidy(s: str) -> str:
     return s.strip()
 
 
+_LEAD_CALL_RE = re.compile(rf"^\W*(?:{_FILLERS}\W+)*(?:{_MBAK}[\s,]*{_INEM}|{_INEM_BARE}){_END_WORD}\W*", re.IGNORECASE)
+_TAIL_CALL_RE = re.compile(rf"[\s,]*(?<![\w/.~\-])(?:{_MBAK}[\s,]*{_INEM}|{_INEM_BARE})[\s.!?…]*$", re.IGNORECASE)
+
+
+def _strip_repeated_calls(rest: str) -> str:
+    """Master called twice (often because loud music hid the first call): the extra calls are not a request."""
+    for _ in range(4):
+        new = _tidy(_TAIL_CALL_RE.sub("", _LEAD_CALL_RE.sub("", rest)))
+        if new == rest:
+            break
+        rest = new
+    return rest
+
+
 def detect_wake(text: str) -> WakeMatch:
     text = text or ""
     if is_stop(text):
@@ -46,6 +60,7 @@ def detect_wake(text: str) -> WakeMatch:
     before, after = text[: m.start()], text[m.end():]
     before = _FILLER_RE.sub("", before)
     rest = _tidy(f"{_tidy(before)} {after}" if _tidy(before) else after)
+    rest = _strip_repeated_calls(rest)  # "Mbak Inem. Mbak Inem." / "Inem, Inem, buka Chrome"
     # a lone punctuation or filler left over means it was only the call
     if not re.search(r"\w", rest) or _FILLER_RE.sub("", rest) == "":
         rest = ""

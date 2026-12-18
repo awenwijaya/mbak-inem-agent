@@ -63,6 +63,40 @@ def test_chat_restarts_unloaded_server_once(cfg, monkeypatch):
     assert b.release() is True and not b.owns_server and b.release() is False
 
 
+def test_chat_waits_while_the_server_is_still_loading(cfg, monkeypatch):
+    import httpx
+    from inem.llm import openai_compat as oc
+    b = OpenAICompatBackend(cfg)
+    state = {"loaded": False, "posts": 0}
+
+    def fake_post(body):
+        state["posts"] += 1
+        if not state["loaded"]:
+            return httpx.Response(503, json={"error": {"message": "Loading model"}})
+        return httpx.Response(200, json={"choices": [{"message": {"content": "Halo, Master."}}]})
+
+    def fake_wait(backend, proc, timeout_s=180):
+        state["loaded"] = True
+        return True
+
+    monkeypatch.setattr(b, "_post", fake_post)
+    monkeypatch.setattr(oc.llama_server, "wait_healthy", fake_wait)
+    msgs = []
+    b.on_status = msgs.append
+    assert b.chat([{"role": "user", "content": "halo"}]).content == "Halo, Master."
+    assert state["posts"] == 2 and msgs
+
+
+def test_chat_503_that_never_loads_is_reported(cfg, monkeypatch):
+    import httpx
+    from inem.llm import openai_compat as oc
+    b = OpenAICompatBackend(cfg)
+    monkeypatch.setattr(b, "_post", lambda body: httpx.Response(503))
+    monkeypatch.setattr(oc.llama_server, "wait_healthy", lambda *a, **k: False)
+    with pytest.raises(LLMUnavailable, match="503"):
+        b.chat([{"role": "user", "content": "halo"}])
+
+
 def test_no_auto_start_means_plain_error(cfg):
     cfg.llm.port = 1
     cfg.llm.auto_start = False
