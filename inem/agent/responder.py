@@ -43,7 +43,8 @@ _DONE_RE = re.compile(
 ACTION_RE = re.compile(
     r"\b(?:buka\w*|open|tutup\w*|close|quit|catat\w*|notes?|reminders?|pengingat|ingetin|ingatkan|ingatin|remind|"
     r"hapus\w*|delete|remove|pindah\w*|move|rename|ganti\s+nama|jalankan|jalanin|run|simpan\w*|save|putar\w*|puter\w*|spotify|pause|jeda\w*|play|skip|volume|playlist|"
-    r"(?:buat|bikin)\w*\s+(?:file|folder|catatan|pengingat|reminder)|cari\w*\s+file|search\s+(?:for\s+)?files?)\b", re.I)
+    r"(?:buat|bikin)\w*\s+(?:file|folder|catatan|pengingat|reminder|dokumen|document|workbook|presentasi|draf|email)|"
+    r"tab\s+baru|jendela\s+baru|incognito|cari\w*\s+file|search\s+(?:for\s+)?files?)\b", re.I)
 
 
 def claims_done(text: str) -> bool:

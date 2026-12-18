@@ -11,6 +11,12 @@ def build_registry(cfg, reminders=None, vault_clock=None, spotify=None) -> ToolR
     policy = PathPolicy(tcfg)
     reg = ToolRegistry()
     reg.add(*make_file_tools(policy, int(getattr(tcfg, "max_read_chars", 6000))), *make_app_tools(policy, tcfg))
+    acfg = getattr(tcfg, "apps", None)
+    reg.apps = None
+    if acfg is None or getattr(acfg, "enabled", True):
+        from .macapps import AppActions, make_macapp_tools
+        reg.apps = AppActions(policy, acfg)
+        reg.add(*make_macapp_tools(reg.apps))
     if reminders is not None:
         from .reminders import make_reminder_tools
         reg.add(*make_reminder_tools(reminders))
@@ -42,5 +48,11 @@ def build_registry(cfg, reminders=None, vault_clock=None, spotify=None) -> ToolR
         from .spotify import make_spotify_tools
         reg.spotify = spotify
         reg.add(*make_spotify_tools(spotify))
+    wcfg = getattr(cfg, "web_search", None)
+    reg.web = None
+    if wcfg is not None and getattr(wcfg, "enabled", False):
+        from .web import WebSearch, make_web_tools
+        reg.web = WebSearch(wcfg)
+        reg.add(*make_web_tools(reg.web))
     reg.policy = policy
     return reg

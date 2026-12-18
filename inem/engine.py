@@ -14,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
-from .agent.core import ACTIVE, STANDBY, Agent, Pending, Reply
+from .agent.core import ACTIVE, IGNORED, STANDBY, Agent, Pending, Reply
 from .agent.wake import detect_wake
 from .audio.devices import default_input
 from .audio.mic import MicListener, MicUnavailable, input_devices
@@ -615,6 +615,10 @@ class Engine:
                 reply = await self.loop.run_in_executor(self.work_exec, next, gen, None)
                 if reply is None:
                     break
+                if reply.kind == IGNORED:  # heard while ACTIVE but not meant for Inem: no answer
+                    self.ignored += 1
+                    self.emit("hint", text=f"Diabaikan ({reply.text}). Panggil 'Mbak Inem' kalau itu untuk Inem")
+                    continue
                 if pending:
                     await pending
                 self.emit("reply", kind=reply.kind, text=reply.text, wave=reply.wave)

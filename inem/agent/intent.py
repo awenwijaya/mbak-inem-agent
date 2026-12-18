@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-COMMAND, CHAT, NONSENSE = "command", "chat", "nonsense"
+COMMAND, CHAT, NONSENSE, IGNORE = "command", "chat", "nonsense", "ignore"
 
 _VERBS = (
     # Indonesian (incl. casual -in / -kan forms)
@@ -78,3 +78,50 @@ def classify(text: str, llm=None) -> str:
         except Exception:
             pass
     return CHAT
+
+
+# ---- overheard speech: ACTIVE, heard by the mic, no "Mbak Inem" in it ----------------------------------------
+# While ACTIVE the mic also hears other people, the TV, song lyrics and Whisper's guesses on noise ("Enam.",
+# "You are my sleep"). Those must not get an answer: only what is clearly said TO Inem does.
+_OVERHEARD_PROMPT = (
+    "Kamu penyaring untuk asisten suara bernama Inem. Mikrofon menangkap ucapan TANPA nama Inem di dalamnya. "
+    "Di ruangan bisa ada orang lain yang mengobrol, TV, lagu, atau suara yang salah ditulis.\n"
+    "Ucapan Inem sebelumnya: \"{prev}\"\nYang tertangkap mikrofon: \"{text}\"\n"
+    "Jawab SATU kata saja: PERINTAH jika jelas menyuruh Inem melakukan sesuatu. OBROLAN jika jelas bertanya atau "
+    "berbicara ke Inem, atau menjawab ucapan Inem sebelumnya. ABAIKAN jika potongan kalimat, kata acak, kalimat "
+    "tanpa makna, obrolan dengan orang lain, lirik lagu, suara TV, atau ragu.")
+_ASK_WORD_RE = re.compile(r"\b(?:apa|siapa|kapan|kenapa|mengapa|bagaimana|gimana|berapa|mana)\b", re.I)  # "jam berapa"
+_SHORT_WORDS = 3  # fewer words than this, not a command / question / greeting: a fragment or a mishearing
+
+
+def _asks(prev: str) -> bool:
+    """Inem's last words asked Master something, so a short answer ("Safari", "yang kedua") is expected."""
+    return (prev or "").rstrip().endswith("?")
+
+
+def classify_overheard(text: str, prev: str = "", llm=None) -> str:
+    """Like classify(), but for speech heard while ACTIVE without the wake word: may return IGNORE."""
+    t = (text or "").strip()
+    if not re.search(r"\w", t):
+        return IGNORE
+    head = _POLITE_RE.sub("", t)
+    if _VERB_RE.match(head):
+        return COMMAND
+    if _QUESTION_RE.match(t) or _SMALLTALK_RE.match(t) or t.endswith("?") or _ASK_WORD_RE.search(" ".join(t.split()[:3])):
+        return CHAT
+    if len(re.findall(r"\w+", t)) < _SHORT_WORDS and not _asks(prev):
+        return IGNORE
+    if llm is not None:
+        try:
+            out = llm.chat([{"role": "user", "content": _OVERHEARD_PROMPT.format(prev=(prev or "-")[:300], text=t)}],
+                           max_tokens=4, temperature=0).content.upper()
+        except Exception:
+            out = ""
+        if "PERINTAH" in out:
+            return COMMAND
+        if "OBROLAN" in out:
+            return CHAT
+        if "ABAIKAN" in out:
+            return IGNORE
+    r = classify_rules(t)  # no model (or no clear answer): rules only, and when they can't tell, stay quiet
+    return r if r is not None else IGNORE

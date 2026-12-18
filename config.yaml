@@ -159,6 +159,23 @@ tools:
   shell:
     enabled: true              # always asks "ya, lanjut" first and shows the exact command
     timeout_s: 30
+  apps:                        # actions INSIDE apps (new Chrome tab, new Word document, menu items, shortcuts)
+    enabled: true
+    fast_commands: true        # "buka tab baru di chrome", "bikin dokumen word baru" run in code at once, no model
+    default_browser: Google Chrome   # used when Master says "buka tab baru" without naming a browser
+    # Recipes (Chrome, Safari, Word, Excel, PowerPoint, Outlook, TextEdit, Finder, Terminal) need only the
+    # Automation permission. app_menu / app_shortcut / app_type work in ANY app but need Accessibility permission.
+    # Menu items like Quit/Delete/Send, cmd+q / cmd+delete / cmd+return, and typed text with Enter ask first.
+
+web_search:                  # internet search (web_search / read_webpage tools)
+  enabled: true
+  # Master allowed (2026-12-18): search words go to DuckDuckGo and Wikipedia. No account, cookies or browser.
+  prefetch: true             # questions about changing facts ("siapa presiden Indonesia?") are searched in code first
+  region: id-id              # DuckDuckGo region
+  wikipedia_langs: [id, en]
+  max_results: 5
+  max_page_chars: 5000
+  timeout_s: 8
 
 spotify:
   enabled: true
