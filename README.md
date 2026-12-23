@@ -1,4 +1,4 @@
-# Mbak Inem
+# Personal Agent
 
 A voice-first personal assistant that runs **100% on your Mac**: a local LLM (llama.cpp), local speech
 recognition (mlx-whisper + Silero VAD), local speaker verification (sherpa-onnx) and macOS text-to-speech.
