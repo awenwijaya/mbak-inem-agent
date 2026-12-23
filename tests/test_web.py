@@ -110,3 +110,50 @@ def test_tts_envelope_from_real_say(tmp_path):
                     "Nggih, Master."], check=True)
     env = envelope(wav)
     assert len(env) > 10 and max(env) == 1.0 and min(env) < 0.2
+
+
+def test_knowledge_api_requires_token_and_lists_everything(client):
+    eng = client.engine
+    assert client.get("/api/knowledge", headers=H).status_code == 401
+    eng.memory.store.add("Master suka kopi tubruk", source="explicit")
+    if eng.reminders is not None:
+        import datetime as dt
+        eng.reminders.add("minum obat", dt.datetime.now() + dt.timedelta(hours=1))
+    k = client.get("/api/knowledge", headers={**H, "x-inem-token": "T0K"}).json()
+    assert [m["content"] for m in k["memories"]] == ["Master suka kopi tubruk"]
+    assert k["memories"][0]["source"] == "explicit"
+    if eng.reminders is not None:
+        assert k["reminders"][0]["text"] == "minum obat" and not k["reminders"][0]["late"]
+    assert set(k["status"]) >= {"memory", "voice_id", "reminders", "obsidian", "spotify", "web_search", "model"}
+    assert k["status"]["memory"] is True
+    assert all({"name", "description", "action"} <= set(t) for t in k["tools"])
+    assert "Inem" in k["persona"]
+
+
+def test_knowledge_over_websocket(client):
+    client.engine.memory.store.add("Kucing Master bernama Mochi")
+    with client.websocket_connect("/ws?token=T0K", headers=ORIGIN) as ws:
+        ws.receive_json()  # hello
+        ws.send_json({"type": "knowledge"})
+        ev = next(e for e in iter(ws.receive_json, None) if e["type"] == "knowledge")
+        assert ev["memories"][0]["content"] == "Kucing Master bernama Mochi"
+
+
+def test_knowledge_shows_obsidian_tasks(cfg, tmp_path):
+    vault = tmp_path / "Vault"
+    (vault / ".obsidian").mkdir(parents=True)
+    (vault / "Tugas.md").write_text("- [ ] bayar listrik 📅 2020-01-01\n- [x] sudah beres\n- [ ] beli beras\n")
+    cfg.memory.db_path = str(tmp_path / "m.db")
+    cfg.history.save = False
+    cfg.tools.enabled = True
+    cfg.obsidian.enabled, cfg.obsidian.vault = True, str(vault)
+    eng = Engine(cfg, mode="text", tts=False, llm=FakeLLM())
+    try:
+        k = eng.knowledge()
+        items = {t["text"]: t for t in k["tasks"]["items"]}
+        assert set(items) == {"bayar listrik", "beli beras"}
+        assert items["bayar listrik"]["late"] and items["beli beras"]["due"] is None
+        assert k["status"]["obsidian"] == "Vault"
+        assert any(t["name"] == "list_tasks" for t in k["tools"])
+    finally:
+        eng.shutdown()

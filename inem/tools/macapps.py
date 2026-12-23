@@ -22,8 +22,11 @@ from .apps import find_app
 from .base import Tool, params, s
 from .policy import PathPolicy, ToolDenied
 
-AX_HELP = ("macOS belum memberi Inem izin Accessibility. Buka System Settings > Privacy & Security > Accessibility "
-           "lalu nyalakan Mbak Inem (atau Terminal jika Inem dijalankan dari terminal)")
+# macOS 27.3 renamed Accessibility (for apps that aren't assistive technology) to "System & App Protection Override";
+# apps can no longer pop up its prompt, but asking puts them in that list for Master to switch on
+AX_HELP = ("macOS belum memberi Inem izin mengontrol aplikasi. Buka System Settings > Privacy & Security > "
+           "System & App Protection Override (di macOS lama: Accessibility) lalu nyalakan Mbak Inem (atau Terminal "
+           "jika Inem dijalankan dari terminal)")
 AUTOMATION_HELP = ("macOS belum mengizinkan Inem mengontrol aplikasi itu. Buka System Settings > Privacy & Security > "
                    "Automation dan izinkan")
 
@@ -90,6 +93,55 @@ def resolve_app(name: str | None) -> str | None:
         return ALIASES[n]
     close = difflib.get_close_matches(n, list(ALIASES), n=1, cutoff=0.85)
     return ALIASES[close[0]] if close else None
+
+
+_INSTALLED: tuple[float, dict[str, Path]] | None = None
+
+
+def installed_apps(max_age_s: float = 60.0) -> dict[str, Path]:
+    """lower-case name -> .app in the local app folders (no Spotlight: fast enough to call per utterance)."""
+    global _INSTALLED
+    from .apps import APP_DIRS
+    if _INSTALLED is None or time.monotonic() - _INSTALLED[0] > max_age_s:
+        found: dict[str, Path] = {}
+        finder = Path("/System/Library/CoreServices/Finder.app")  # not in the app folders, but an app all the same
+        if finder.exists():
+            found["finder"] = finder
+        for d in APP_DIRS:
+            try:
+                for p in Path(d).iterdir():
+                    if p.suffix == ".app":
+                        found.setdefault(p.stem.lower(), p)
+            except OSError:
+                pass
+        _INSTALLED = (time.monotonic(), found)
+    return _INSTALLED[1]
+
+
+def installed_app(name: str | None, exact: bool = False) -> str | None:
+    """A spoken app name -> the installed app's name, only when it is clearly that app ("chrome", "Google Chrome",
+    "spotify", "word"). Fuzzy guesses are left to the model (its open_app tool searches more widely).
+    exact=True: only the app's own name or a known alias, not one word of a longer name ("bluetooth" is not
+    "Bluetooth File Exchange")."""
+    n = re.sub(r"\s+", " ", (name or "").lower().removesuffix(".app")).strip(" .")
+    n = re.sub(r"^(?:aplikasi|app|apps)\s+", "", n)
+    if len(n) < 2:
+        return None
+    apps = installed_apps()
+    if n in apps:
+        return apps[n].stem
+    canon = resolve_app(n)
+    if canon and canon.lower() in apps:
+        return apps[canon.lower()].stem
+    if exact or len(n) < 4 or " " in n or n in _GENERIC_WORDS:
+        return None
+    hits = [p for k, p in apps.items() if n in (k.split()[0], k.split()[-1])]  # "chrome" -> "Google Chrome"
+    return hits[0].stem if len(hits) == 1 else None
+
+
+_GENERIC_WORDS = {"file", "files", "folder", "document", "documents", "dokumen", "data", "tool", "tools", "helper",
+                  "utility", "player", "viewer", "editor", "exchange", "assistant", "center", "centre", "manager",
+                  "studio", "chat", "foto", "photo", "video", "baru", "lagu", "musik"}
 
 
 def normalize_url(url: str) -> str:
@@ -565,6 +617,13 @@ class AppActions:
                 "forward": "maju satu halaman"}[action]
         where = f" ({u})" if u and action in ("new_tab", "new_window", "open_url", "private_window") else ""
         return f"OK: {done} di {canon}{where}"
+
+    def tabs(self, canon: str) -> list[tuple[int, int, str, str]]:
+        """(window, tab, title, url) of every open tab in Chrome or Safari."""
+        return self._tabs(CHROME if CATALOG[canon][0] == "chrome" else SAFARI)
+
+    def switch_to(self, canon: str, window: int, tab: int):
+        self.osa(CHROME if CATALOG[canon][0] == "chrome" else SAFARI, "switch_tab", "", f"{window},{tab}")
 
     def _tabs(self, script) -> list[tuple[int, int, str, str]]:
         tabs = []

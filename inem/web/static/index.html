@@ -34,19 +34,51 @@
     <button id="btnTts">🔊 Suara on</button>
     <button id="btnStop" title="Esc">⏹ Diam</button>
     <button id="btnStandby">💤 Standby</button>
-    <button id="btnMem">🧠 Ingatan</button>
+    <button id="btnMem" title="Ingatan, pengingat, tugas dan kemampuan Inem">🧠 Yang Inem tahu</button>
     <button id="btnVoice" title="Kenali suara Master: suara orang lain dan TV diabaikan">🎙 Kenali suara</button>
   </nav>
 </header>
 
 <main>
   <section id="chat" aria-live="polite"></section>
-  <aside id="memPanel" class="hidden">
-    <h2>Ingatan Inem</h2>
-    <input id="memSearch" placeholder="Cari ingatan…">
-    <ul id="memList"></ul>
-    <button id="memAll" class="danger">Hapus semua…</button>
-    <p class="note">Menghapus selalu minta konfirmasi Inem dulu.</p>
+  <aside id="memPanel" class="hidden" aria-label="Yang Inem tahu">
+    <div class="khead">
+      <h2>Yang Inem tahu</h2>
+      <button id="kRefresh" title="Muat ulang">↻</button>
+      <button id="kClose" title="Tutup">✕</button>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button data-tab="mem" class="on">Tentang Master <b id="cMem"></b></button>
+      <button data-tab="rem">Pengingat <b id="cRem"></b></button>
+      <button data-tab="task">Tugas <b id="cTask"></b></button>
+      <button data-tab="tools">Kemampuan <b id="cTools"></b></button>
+      <button data-tab="self">Diri Inem</button>
+    </nav>
+    <section data-tab="mem">
+      <input id="memSearch" placeholder="Cari ingatan…">
+      <ul id="memList" class="klist"></ul>
+      <button id="memAll" class="danger">Hapus semua…</button>
+      <p class="note">Hal yang Master minta diingat (📌) atau yang Inem simpulkan sendiri dari obrolan (💭).
+        Menghapus selalu minta konfirmasi Inem dulu.</p>
+    </section>
+    <section data-tab="rem" class="hidden">
+      <ul id="remList" class="klist"></ul>
+      <p class="note">Untuk membatalkan, bilang ke Inem: "batalkan pengingat …".</p>
+    </section>
+    <section data-tab="task" class="hidden">
+      <div id="taskList"></div>
+      <p class="note">Tugas yang belum dicentang di Obsidian. Bilang "tugas … sudah beres" untuk mencentang.</p>
+    </section>
+    <section data-tab="tools" class="hidden">
+      <div id="toolList"></div>
+    </section>
+    <section data-tab="self" class="hidden">
+      <h3>Yang sedang aktif</h3>
+      <ul id="statusList" class="klist status"></ul>
+      <h3>Watak Inem</h3>
+      <p class="note">Watak dan aturan Inem, dari <code>persona.md</code>.</p>
+      <pre id="persona"></pre>
+    </section>
   </aside>
 </main>
 

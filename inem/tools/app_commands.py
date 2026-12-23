@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from .macapps import CATALOG, RECIPES, resolve_app
+from .macapps import CATALOG, RECIPES, installed_app, resolve_app
 
 _LEAD = re.compile(r"^(?:(?:tolong|coba|mohon|please|pls|mbak|mba|inem|dong|ya|yuk|ayo|bisa|bisakah|minta)\s+)+")
 _TAIL = re.compile(r"(?:\s+(?:dong|ya|yah|deh|sih|nih|please|pls|inem|mbak inem|master|sekarang|aja|saja|dulu|"
@@ -31,6 +31,9 @@ _PRIVATE = re.compile(rf"^{V}\s+(?:jendela|window|tab|mode)\s+(?:incognito|penya
 _NEW_DOC = re.compile(rf"^{V}\s+{_DOC}(?:\s+kosong)?\s+baru(?:\s+{AT}\s+{_APP})$")
 _NEW_DOC2 = re.compile(rf"^{V}\s+(?:{_DOC}\s+)?{_APP}\s+baru$")
 _CLOSE_TAB = re.compile(rf"^tutup(?:kan|in)?\s+tab(?:\s+(?:ini|itu|yang\s+(?:ini|aktif)))?(?:\s+{AT}\s+{_APP})?$")
+# "buka google chrome", "tolong bukain spotify", "jalankan aplikasi terminal": open an installed app
+_OPEN_APP = re.compile(r"^(?:buka|bukain|bukakan|jalankan|jalanin|nyalakan|nyalain|open|launch)\s+"
+                       r"(?:aplikasi\s+|app\s+)?(?P<app>[a-z0-9][a-z0-9 .+&-]{1,30})$")
 _RELOAD = re.compile(rf"^(?:reload|refresh|muat\s+ulang|segarkan)(?:\s+(?:halaman|tab|page))?(?:nya)?(?:\s+ini)?"
                      rf"(?:\s+{AT}\s+{_APP})?$")
 
@@ -74,4 +77,11 @@ def match(text: str) -> tuple[str | None, str, dict] | None:
         if m:
             a = _app_with(m.group("app"), "new_document", browser_default=False)
             return (a[0], "new_document", {}) if a else None
+    m = _OPEN_APP.match(t)
+    if m:  # only an app that is clearly installed; anything else ("buka file laporan") goes to the model
+        app = installed_app(m.group("app"))
+        if not app:
+            return None
+        # "buka bluetooth" -> "Bluetooth File Exchange" is only a guess: the caller lets an item on screen win
+        return (app, "open_app", {} if installed_app(m.group("app"), exact=True) else {"guess": True})
     return None

@@ -56,7 +56,7 @@ def test_intent_model_says_odd(cfg):
 def test_command_the_model_cannot_understand(cfg):
     a = agent(cfg, FakeLLM(["[TIDAK_MENGERTI]"]))
     out = run(a, "buka jendela waktu di dalam kopi")
-    assert out == [("ack", "Yes, Master."), ("result", FIXED)]
+    assert out == [("result", FIXED)]  # never "Yes, Master." followed by "Inem tidak mengerti"
 
 
 def test_wake_word_plus_mash(cfg):

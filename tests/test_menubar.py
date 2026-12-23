@@ -120,3 +120,11 @@ def test_menubar_controller_actions(cfg, tmp_path):
         ctl.hideBubble_(None)
         AppKit.NSStatusBar.systemStatusBar().removeStatusItem_(ctl.status)
         eng.shutdown()
+
+
+def test_menu_bar_wheel_turns_only_while_processing():
+    from inem.menubar.view import SPINNER, spinner, status_lines
+    busy = {"mode": "ACTIVE", "activity": "working", "processing": True}
+    assert spinner(busy, 0) == SPINNER[0] and spinner(busy, 1) == SPINNER[1]
+    assert spinner({"mode": "ACTIVE", "activity": "speaking"}, 3) == ""
+    assert "memproses permintaan" in status_lines(busy)[0]

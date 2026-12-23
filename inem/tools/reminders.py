@@ -36,6 +36,8 @@ class Reminder:
     due: dt.datetime
     repeat: str = "none"
     status: str = "pending"
+    notion_id: str | None = None  # the Notion row this reminder is (Master's task database)
+    origin: str = "inem"          # inem = Master asked Inem; notion = a timed task Master wrote in Notion
 
 
 def hhmm(t: dt.datetime) -> str:
@@ -104,6 +106,11 @@ class ReminderStore:
         self._lock = threading.Lock()  # used from the agent thread (tools) and the event loop (delivery)
         self.db = sqlite3.connect(str(self.path), check_same_thread=False)
         self.db.executescript(SCHEMA)
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(reminders)")}
+        if "notion_id" not in cols:
+            self.db.execute("ALTER TABLE reminders ADD COLUMN notion_id TEXT")
+        if "origin" not in cols:
+            self.db.execute("ALTER TABLE reminders ADD COLUMN origin TEXT NOT NULL DEFAULT 'inem'")
         self.db.commit()
 
     def now(self) -> dt.datetime:
@@ -111,25 +118,51 @@ class ReminderStore:
 
     @staticmethod
     def _row(r) -> Reminder:
-        return Reminder(r[0], r[1], dt.datetime.fromisoformat(r[2]), r[3], r[4])
+        return Reminder(r[0], r[1], dt.datetime.fromisoformat(r[2]), r[3], r[4], r[5], r[6] or "inem")
 
-    def add(self, text: str, due: dt.datetime, repeat: str = "none") -> Reminder:
+    COLS = "id, text, due_at, repeat, status, notion_id, origin"
+
+    def add(self, text: str, due: dt.datetime, repeat: str = "none", notion_id: str | None = None,
+            origin: str = "inem") -> Reminder:
         with self._lock:
-            cur = self.db.execute("INSERT INTO reminders(text, due_at, repeat, created_at) VALUES (?,?,?,?)",
-                                  (text, due.isoformat(timespec="seconds"), repeat, self.now().isoformat()))
+            cur = self.db.execute("INSERT INTO reminders(text, due_at, repeat, created_at, notion_id, origin) "
+                                  "VALUES (?,?,?,?,?,?)", (text, due.isoformat(timespec="seconds"), repeat,
+                                                           self.now().isoformat(), notion_id, origin))
             self.db.commit()
-            return Reminder(cur.lastrowid, text, due, repeat)
+            return Reminder(cur.lastrowid, text, due, repeat, "pending", notion_id, origin)
 
     def pending(self) -> list[Reminder]:
         with self._lock:
-            rows = self.db.execute("SELECT id, text, due_at, repeat, status FROM reminders WHERE status='pending' "
+            rows = self.db.execute(f"SELECT {self.COLS} FROM reminders WHERE status='pending' "
                                    "ORDER BY due_at, id").fetchall()
         return [self._row(r) for r in rows]
 
     def get(self, rid: int) -> Reminder | None:
         with self._lock:
-            r = self.db.execute("SELECT id, text, due_at, repeat, status FROM reminders WHERE id=?", (rid,)).fetchone()
+            r = self.db.execute(f"SELECT {self.COLS} FROM reminders WHERE id=?", (rid,)).fetchone()
         return self._row(r) if r else None
+
+    def linked(self) -> dict[str, list[Reminder]]:
+        """Every reminder tied to a Notion row (any status), by row id."""
+        with self._lock:
+            rows = self.db.execute(f"SELECT {self.COLS} FROM reminders WHERE notion_id IS NOT NULL "
+                                   "ORDER BY id").fetchall()
+        out: dict[str, list[Reminder]] = {}
+        for r in rows:
+            rem = self._row(r)
+            out.setdefault(rem.notion_id, []).append(rem)
+        return out
+
+    def set_due(self, rid: int, due: dt.datetime, text: str | None = None):
+        with self._lock:
+            self.db.execute("UPDATE reminders SET due_at=?, text=COALESCE(?, text) WHERE id=?",
+                            (due.isoformat(timespec="seconds"), text, rid))
+            self.db.commit()
+
+    def link(self, rid: int, notion_id: str):
+        with self._lock:
+            self.db.execute("UPDATE reminders SET notion_id=? WHERE id=?", (notion_id, rid))
+            self.db.commit()
 
     def due(self, now: dt.datetime | None = None) -> list[Reminder]:
         now = now or self.now()

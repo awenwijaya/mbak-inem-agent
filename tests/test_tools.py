@@ -171,7 +171,7 @@ def test_claiming_done_without_tool_is_refused(cfg, clock):
     log = []
     a = make_agent(cfg, clock, ["Safari sudah Inem buka.", "Sudah terbuka kok, Master."], log)
     out = run(a, "buka Safari")
-    assert out[1][1].startswith("Maaf, Inem belum bisa melakukan itu karena Inem belum benar-benar menjalankannya")
+    assert len(out) == 1 and out[0][1].startswith("Maaf, Inem belum bisa melakukan itu karena Inem belum benar-benar menjalankannya")
     assert log == [] and "BELUM memanggil tool" in a.llm.calls[1][-1]["content"]
 
 

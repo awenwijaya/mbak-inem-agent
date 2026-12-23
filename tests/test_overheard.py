@@ -58,8 +58,8 @@ def test_with_wake_word_it_is_answered(cfg, clock):
     assert run(a, "Mbak Inem, enam")[0][0] == "chat"
 
 
-@pytest.mark.parametrize("t,kind", [("buka Safari", "ack"), ("Siapa itu Dika?", "chat"), ("jam berapa sekarang", "chat"),
-                                    ("Terima kasih", "chat"), ("tolong catat beli susu", "ack")])
+@pytest.mark.parametrize("t,kind", [("buka Safari", "result"), ("Siapa itu Fajar?", "chat"), ("jam berapa sekarang", "chat"),
+                                    ("Terima kasih", "chat"), ("tolong catat beli susu", "result")])
 def test_clear_commands_and_questions_skip_the_filter(cfg, clock, t, kind):
     a = active(cfg, clock, verdict="ABAIKAN")
     assert run(a, t)[0][0] == kind
@@ -69,7 +69,7 @@ def test_short_answer_to_her_question_is_kept(cfg, clock):
     a = active(cfg, clock, verdict="PERINTAH", replies=["Safari sudah dibuka."])
     a._last_said = "Yes, Master. Master mau Inem buka apa?"
     out = run(a, "Safari")
-    assert out[0] == ("ack", R.YES) and out[-1][0] == "result"
+    assert out == [("result", f"{R.YES} Safari sudah dibuka.")]
     assert sum("penyaring" in c[-1]["content"] for c in a.llm.calls) == 1  # filter asked once, not twice
 
 

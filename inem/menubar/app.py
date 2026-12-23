@@ -26,7 +26,7 @@ from Foundation import NSURL, NSObject, NSRunLoop, NSRunLoopCommonModes, NSTimer
 from ..config import expand
 from ..engine import Engine
 from . import login
-from .view import bubble_seconds, icon_key, status_lines
+from .view import bubble_seconds, icon_key, spinner, status_lines
 
 W_SIZABLE, H_SIZABLE, MIN_X, MIN_Y, MAX_Y = 2, 16, 1, 8, 32
 CREAM = NSColor.colorWithSRGBRed_green_blue_alpha_(0.975, 0.947, 0.902, 0.98)
@@ -160,6 +160,11 @@ class Controller(NSObject):
         self.fallback_icon = load_image(self.gen / "initials_64.png", 18)
         self.face = load_image(self.gen / "medium.png") or load_image(self.gen / "initials.png")
         self.wave = load_image(self.gen / "wave.jpg")
+        self._spin_n, self._spin_last = 0, ""  # the "processing" wheel next to the icon
+        self.np = getattr(self.engine.tools, "lyrics", None) if self.engine.tools else None
+        self.lyrics_win = None
+        if self.np is not None:  # the song playing + its lyrics, in a small always-on-top window
+            self._start_lyrics()
         self._build_status_item()
         self._apply_state()
         t = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(0.2, self, "tick:", None, True)
@@ -194,11 +199,15 @@ class Controller(NSObject):
         self.m_mute = self._item(m, "Mute mikrofon", "toggleMute:", "m")
         self.m_voice = self._item(m, "Mode suara (mic)", "toggleMode:", "t")
         self.m_tts = self._item(m, "Suara Inem", "toggleTts:")
+        self.m_lyrics = None
+        if self.np is not None:
+            self.m_lyrics = self._item(m, "Jendela lirik lagu", "toggleLyrics:")
+            self.m_lyrics.setState_(1 if self.np.mode == "auto" else 0)
         self._item(m, "Hentikan Inem bicara", "stopSpeaking:", ".")
         self.m_standby = self._item(m, "Standby sekarang", "standby:")
         m.addItem_(NSMenuItem.separatorItem())
         self.m_web = self._item(m, "Buka jendela chat (web)…", "openWeb:")
-        self.m_mem = self._item(m, "Lihat / hapus ingatan…", "openMemory:")
+        self.m_mem = self._item(m, "Yang Inem tahu (ingatan, pengingat, tugas)…", "openMemory:")
         self.m_sleep = self._item(m, "Istirahatkan otak sekarang (hemat memori)", "sleepModel:")
         m.addItem_(NSMenuItem.separatorItem())
         self.m_enroll = self._item(m, "Kenali suara Master…", "enroll:")
@@ -209,15 +218,51 @@ class Controller(NSObject):
         self.status.setMenu_(m)
 
     @objc.python_method
+    def _start_lyrics(self):
+        from Foundation import NSDistributedNotificationCenter
+        from ..spotify.app import SpotifyApp
+        from .lyrics_window import LyricsWindow
+        self.lyrics_win = LyricsWindow(self.np, snap=self._debug_snap)
+        nc = NSDistributedNotificationCenter.defaultCenter()
+        nc.addObserver_selector_name_object_(self, "spotifyPlayback:", "com.spotify.client.PlaybackStateChanged", None)
+        nc.addObserver_selector_name_object_(self, "musicPlayback:", "com.apple.Music.playerInfo", None)
+        self.np.start(SpotifyApp().state)  # Spotify's position, so the highlighted line follows a seek
+
+    @objc.python_method
+    def _playback(self, app, note):
+        from ..music.lyrics import from_notification
+        try:
+            info = {str(k): v for k, v in dict(note.userInfo() or {}).items()}
+            kw = from_notification(app, info)
+            print("playback:", app, (kw or {}).get("state"), "pos" if "position" in (kw or {}) else "")
+            if kw:
+                self.np.update(**kw)
+        except Exception as e:  # a player changed its message: never take the menu bar app down
+            print("playback note:", app, e)
+
+    def spotifyPlayback_(self, note):
+        self._playback("Spotify", note)
+
+    def musicPlayback_(self, note):
+        self._playback("Music", note)
+
+    def toggleLyrics_(self, sender):
+        if self.np.mode == "auto":
+            self.np.hide()
+        else:
+            self.np.show()
+        self.m_lyrics.setState_(1 if self.np.mode == "auto" else 0)
+
+    @objc.python_method
     def _apply_state(self):
         s = self.state
         img = self.icons.get(icon_key(s)) or self.fallback_icon
         btn = self.status.button()
         if img is not None:
             btn.setImage_(img)
-            btn.setTitle_("")
+            btn.setTitle_(self._spin_last)
         else:
-            btn.setTitle_("MI")
+            btn.setTitle_(self._spin_last or "MI")
         mode, mic, model = status_lines(s)
         self.m_mode.setTitle_(mode)
         self.m_mic.setTitle_(mic)
@@ -281,8 +326,19 @@ class Controller(NSObject):
                     self._show_bubble(txt, kind="warn")
         if changed:
             self._apply_state()
+        self._spin_n += 1
+        frame = spinner(self.state or {}, self._spin_n)
+        if frame != self._spin_last:  # a turning wheel next to the icon while Inem is processing
+            self._spin_last = frame
+            btn = self.status.button()
+            btn.setImagePosition_(2 if frame else 1)  # NSImageLeft (title beside it) / NSImageOnly
+            btn.setTitle_(frame or ("" if btn.image() is not None else "MI"))
         if self.chat is not None:
             self.engine.typing = bool(self.chat.isVisible() and self.chat_field.stringValue())
+        if self.lyrics_win is not None:
+            self.lyrics_win.refresh()
+            if self.m_lyrics is not None and self.m_lyrics.state() != (1 if self.np.mode == "auto" else 0):
+                self.m_lyrics.setState_(1 if self.np.mode == "auto" else 0)  # "sembunyikan lirik" said by voice
 
     # -- reply bubble under the menu bar --
     @objc.python_method
@@ -502,6 +558,10 @@ class Controller(NSObject):
 
     def quit_(self, sender):
         self.hideBubble_(None)
+        if self.np is not None:
+            self.np.stop()
+        if self.lyrics_win is not None:
+            self.lyrics_win.close()
         self.status.button().setTitle_("…")
         self.rt.stop()
         NSApp.terminate_(None)

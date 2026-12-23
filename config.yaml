@@ -13,6 +13,8 @@ llm:
     type: draft-dflash
     draft_model: ~/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/3260a77d6f04ad2a5b227b1915b6a1d148140fad/MTP/dflash-Qwen4-35B-A3B-Q8_0.gguf
   extra_args: []
+  # Inem's eyes (vision, "Inem, ini error apa?"): Qwen's vision part, 0.9 GB more memory. "" = no eyes.
+  mmproj: ~/.cache/huggingface/hub/models--unsloth--Qwen4-35B-A3B-GGUF/snapshots/3260a77d6f04ad2a5b227b1915b6a1d148140fad/mmproj-F16.gguf
   idle_unload_minutes: 30
   auto_start: true             # start llama-server if it is not running
   stop_on_exit: true           # stop it again on quit (only if Inem started it)
@@ -28,6 +30,11 @@ agent:
   max_reply_tokens: 400
   max_tool_tokens: 1500         # when tools are offered (edit_file needs room for the new code)
   history_max_turns: 40        # user+assistant pairs kept in the prompt
+  # While Inem works on a request: a loading indicator (chat window + menu bar icon), and once per request she says
+  # "Permintaan Master sedang Inem proses, mohon tunggu sebentar." when the work is still going this many seconds
+  # after she last spoke (quick commands stay quick). 0 = say it right away every time.
+  processing_notice: true
+  processing_notice_after_s: 2.0
 
 input:
   default_mode: voice          # voice | text
@@ -66,6 +73,39 @@ tts:
   enabled: true
   voice: Damayanti
   rate: 190
+
+notifications:                 # "Inem, ada notifikasi apa?": a short summary of MESSAGING notifications only
+  enabled: true                # (WhatsApp, Messages, Telegram, Signal, Slack, Teams... + WhatsApp/Telegram Web in Chrome)
+  snippet_words: 20            # words of each message read out ("... mengatakan bahwa ..."); 0 = only who
+  max_items: 10                # read one by one up to this many, then "Masih ada N notifikasi pesan lainnya"
+
+vision:                        # "lihat layarku", "ini error apa?", "jelaskan grafik ini": a picture of the front window
+  enabled: true                # (or "seluruh layar") seen by the model's eyes (llm.mmproj). Local; the picture is
+  max_side: 1280               # deleted at once. Needs Screen Recording. Longest side in pixels (bigger = slower)
+
+briefing:                      # "Inem, selamat pagi" (first time in the morning) / "briefing pagi" (any time)
+  enabled: true
+  on_morning_greeting: true    # "selamat pagi" before 11.00 gives the briefing once a day
+  city: ""                     # weather for this city (Open-Meteo, free: only the city's name is sent). "" = no weather
+  country: ID
+  notion: true                 # Notion tasks due today / late (when Notion is connected)
+  messages: true               # who sent messages (Notification Center), names only
+
+calendar:                      # macOS Calendar (iCloud/Google/Exchange in the Calendar app): "jadwalku hari ini",
+  enabled: true                # "buatkan rapat besok jam 2"; through "Mbak Inem Kalender.app" with its own permission
+  helper_app: ""               # "" = ~/Applications/Mbak Inem Kalender.app (scripts/build_app.py --calendar --install)
+
+lyrics:                        # a small always-on-top window (menu bar app) with the song playing and its lyrics
+  enabled: true                # Spotify and Apple Music; "tampilkan lirik" / "sembunyikan lirik", or × on the window
+  auto_show: true              # show it whenever a song plays
+  hide_after_pause_s: 8        # paused this long: the window goes away (back when the music plays again)
+  # Lyrics come from https://lrclib.net (free, no account): only the song's title, artist, album and length are
+  # sent. Kept in memory only.
+
+sing:                          # "Inem, nyanyi dong" / "nyanyikan selamat ulang tahun untuk Budi" / "nyanyikan lagu
+  enabled: true                # tentang kopi": her own voice set to a melody, made on this Mac (nothing downloaded)
+  cache_dir: data/songs        # songs she made, kept so they play at once next time
+  accompaniment: true          # a soft music-box tone doubles the melody
 
 history:
   save: true                   # save ACTIVE conversations (never standby) to data/history/
@@ -113,8 +153,27 @@ self_update:                   # "Inem, perbarui dirimu: ..." : Claude Code chan
   health_timeout_s: 300        # the new version must be fully up within this (model load included), else back to the old one
   test_timeout_s: 600
 
-obsidian:                      # Master's tasks: "ada tugas baru ..." is written here, "ada tugas apa?" is read from here
+notion:                        # Master's Notion: tasks + reminders are read from and written to it, pages are searched
+  enabled: true                # connect once: .venv/bin/python -m inem.notion login  (status / use "Nama DB" / sync)
+  token_file: data/notion_token.json   # internal connection token: chmod 600, git-ignored, blocked for Inem's file tools
+  version: "2026-12-01"        # Notion-Version header
+  tasks_database: ""           # task database name; empty = the one picked with `inem.notion use`, else found by its columns
+  voice_reminders: true        # timed tasks in Notion (and "ingatkan saya ... jam ...") are also said out loud
+  reminder_sync_s: 60          # how often Notion is checked for timed tasks
+  index: true                  # local searchable copy of the shared pages (data/knowledge.db, never leaves this Mac)
+  index_minutes: 15
+  max_pages: 2000
+
+knowledge:                     # "project X sudah sampai mana?", "isi catatan rapat klien?": Notion first, then projects
   enabled: true
+  db_path: data/knowledge.db
+  project_roots: [~/Documents/Projects]   # every folder here = one project (git: only files git doesn't ignore)
+  project_minutes: 10          # re-read changed project files this often
+  max_file_kb: 300             # bigger files: only the first part is indexed
+  prefetch: true               # look things up before the model answers a question about Master
+
+obsidian:                      # (old) tasks in Obsidian; not used while notion.enabled (Master chose Notion, 2026-12-23)
+  enabled: false
   vault: ~/Documents/Obsidian Vault   # or "auto" = the vault Obsidian has open (a vault in iCloud is refused)
   tasks_file: Tugas.md         # new tasks go here as "- [ ] ..."; open "- [ ]" items in ANY note of the vault count
 
@@ -151,7 +210,7 @@ tools:
     - ~/Library/Mail
   secret_name_patterns: [".env", ".env.*", "*.pem", "*.key", "*.p12", "id_rsa*", "id_ed25519*", "id_ecdsa*",
                          "*.keychain-db", "credentials.json", "Login Data", "Cookies",
-                         "spotify_token.json"]
+                         "spotify_token.json", "notion_token.json"]
   no_write_roots: [/System, /usr, /bin, /sbin, /private/etc, /private/var/db, /Library]   # never modified, even with confirmation
   max_read_chars: 6000
   notes_account_names: ["On My Mac"]       # Master chose: Apple Notes/Reminders, local account only
@@ -166,6 +225,32 @@ tools:
     # Recipes (Chrome, Safari, Word, Excel, PowerPoint, Outlook, TextEdit, Finder, Terminal) need only the
     # Automation permission. app_menu / app_shortcut / app_type work in ANY app but need Accessibility permission.
     # Menu items like Quit/Delete/Send, cmd+q / cmd+delete / cmd+return, and typed text with Enter ask first.
+
+screen:                      # reading what is on Master's screen (read_screen) + WhatsApp contact search/open chat
+  enabled: true
+  # Local only: macOS Accessibility (app UI text) and, as fallback, a screenshot of that ONE window read by Apple
+  # Vision OCR (deleted right away). Only on request, never in the background. Password fields are never read.
+  # Needs "System & App Protection Override" (macOS 27.3+; before: Accessibility) for Mbak Inem in System Settings >
+  # Privacy & Security, and for OCR also Screen & System Audio Recording. Debug: INEM_SCREEN_DEBUG=1 (texts masked).
+  method: auto                 # auto (Accessibility, OCR if that finds no text) | ax | ocr
+  max_chars: 4000              # most screen text handed to the model at once
+  fast_path: true              # "buka whatsapp, carikan kontak Budi" / "buka chat sama Budi di WA" run without the model
+  # After "buka WhatsApp" (or while WhatsApp is in front) "buka chat dengan X" / "buka grup X" / "buka X" mean WhatsApp
+  # for this long; names are matched loosely against the chats on screen ("Zakir Ukail" -> "Dzakir Uqail - Karya Abadi").
+  whatsapp_context_s: 300
+  whatsapp_wait_s: 1.2         # wait after typing the name before reading WhatsApp's search results
+  whatsapp_open_wait_s: 0.7    # wait after pressing a chat before checking its header really shows that chat
+  prefetch: true               # "apa yang ada di layar?" / "baca layar": screen is read in code before the model answers
+  # Every other app works the same way ("buka Notes" -> "buka catatan Belanja", "buka Wi-Fi" in System Settings,
+  # "buka folder Downloads" in Finder, "buka tab YouTube", "klik tombol Simpan", "cari laporan di Notes", "scroll ke
+  # bawah"): the window is read, the name matched loosely, then pressed; not shown -> the app's own search box.
+  # Send/delete/buy/close buttons and switches need "ya, lanjut". Finder through its own scripting (no cloud folders).
+  apps: true
+  apps_fast_path: true         # those commands run in code, without the model
+  apps_context_s: 300          # a bare "buka X" (no "folder"/"catatan"...) counts this long after Inem opened that app
+  apps_wait_s: 0.8             # wait after pressing before checking the window changed
+  apps_search_wait_s: 1.0      # wait after typing into an app's search box before reading the results
+  blocked_apps: [1Password, Bitwarden, Keychain Access, Akses Rantai Kunci, LastPass, Dashlane, Passwords, Kata Sandi, Enpass, KeePassXC]
 
 web_search:                  # internet search (web_search / read_webpage tools)
   enabled: true
@@ -182,7 +267,7 @@ spotify:
   # Playback control (play/pause/next/volume/shuffle/"lagu apa ini") uses the Spotify app via AppleScript: local,
   # no setup. Searching songs, Master's playlists, Liked Songs, the queue and "like" use the Spotify Web API:
   # one-time setup, see README "Spotify". Search words go to Spotify; nothing else leaves the Mac.
-  client_id: ""              # Client ID of Master's own app on developer.spotify.com (Personal tier, PKCE: no secret)
+  client_id: "514457e59c324f99b9ea65059bea5175"           # Client ID of Master's own app on developer.spotify.com (Personal tier, PKCE: no secret)
   redirect_port: 8898        # register exactly http://127.0.0.1:8898/callback as Redirect URI in that app
   token_file: data/spotify_token.json   # chmod 600, git-ignored, blocked for Inem's file tools
   fast_commands: true        # clear music commands run in code at once, without waiting for the model

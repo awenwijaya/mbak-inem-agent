@@ -76,15 +76,34 @@ main { flex: 1; display: flex; min-height: 0; }
 .sys.tool, .sys.memory { font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
 .sys.tool { white-space: pre-wrap; text-align: left; }  /* diffs, job results */
 
-/* ---- memory panel ---- */
-aside { width: 320px; border-left: 1px solid #eadfcd; padding: 16px; overflow-y: auto; background: #fffaf1; }
-aside h2 { margin: 0 0 10px; font-size: 17px; color: var(--burgundy); }
+/* ---- "Yang Inem tahu" panel ---- */
+aside { width: 420px; border-left: 1px solid #eadfcd; padding: 14px 16px; overflow-y: auto; background: #fffaf1; }
+.khead { display: flex; align-items: center; gap: 4px; }
+.khead h2 { margin: 0; font-size: 17px; color: var(--burgundy); flex: 1; }
+.khead button { background: transparent; color: var(--muted); padding: 3px 8px; }
+.khead button:hover { background: #f1e5d3; color: var(--burgundy); }
+.tabs { display: flex; flex-wrap: wrap; gap: 4px; margin: 10px 0 12px; }
+.tabs button { background: #f1e5d3; color: var(--ink); font-size: 13px; padding: 4px 10px; border-radius: 999px; }
+.tabs button:hover { background: #ead9bf; }
+.tabs button.on { background: var(--burgundy); color: #fff; }
+.tabs b { font-weight: 600; opacity: .75; margin-left: 2px; }
+.tabs b:empty { display: none; }
+aside h3 { margin: 14px 0 2px; font-size: 13px; color: var(--burgundy); text-transform: uppercase; letter-spacing: .4px; }
 aside input { width: 100%; padding: 7px 10px; border: 1px solid #ddd0bd; border-radius: 8px; font: inherit; }
-#memList { list-style: none; padding: 0; margin: 12px 0; }
-#memList li { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid #f0e6d6; font-size: 14px; }
-#memList li span.id { color: var(--muted); font-size: 12px; min-width: 28px; }
-#memList li span.txt { flex: 1; }
-#memList li button { background: #f1e5d3; color: var(--burgundy); padding: 2px 8px; }
+aside pre { white-space: pre-wrap; word-wrap: break-word; font: 13px/1.5 ui-monospace, Menlo, monospace;
+  background: #fff; border: 1px solid #eadfcd; border-radius: 8px; padding: 10px; }
+.klist { list-style: none; padding: 0; margin: 8px 0; }
+.klist li { display: flex; gap: 8px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid #f0e6d6; font-size: 14px; }
+.klist li span.id { color: var(--muted); font-size: 12px; min-width: 28px; }
+.klist li span.txt { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.klist .meta { color: var(--muted); font-size: 12px; }
+.klist code.meta { font: 11px ui-monospace, Menlo, monospace; }
+.klist li.late .meta { color: #b0661a; }
+.klist li button { background: #f1e5d3; color: var(--burgundy); padding: 2px 8px; }
+.klist.tools li { padding: 6px 0; }
+.note.warn { color: #b0661a; }
+@media (max-width: 900px) { aside { position: fixed; inset: 0 0 0 auto; width: min(420px, 100vw);
+  box-shadow: -10px 0 30px rgba(0,0,0,.15); z-index: 5; } }
 button.danger { background: #f1e5d3; color: #a1222f; }
 .note { color: var(--muted); font-size: 12px; }
 
@@ -99,3 +118,13 @@ footer button { background: var(--burgundy); color: #fff; padding: 0 20px; }
 .wavecard img { width: min(420px, 70vw); border-radius: 12px; display: block; }
 .wavecard p { margin: 12px 0 4px; font-size: 18px; color: var(--burgundy); font-weight: 600; }
 @keyframes fade { from { opacity: 0; } }
+
+/* loading bubble: Inem is working on Master's request */
+.msg.loading .bubble { color: #7a6a55; font-style: italic; display: flex; align-items: center; gap: 8px; }
+.dots { display: inline-flex; gap: 4px; }
+.dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--burgundy); opacity: .3;
+  animation: dot 1.2s infinite ease-in-out; }
+.dots i:nth-child(2) { animation-delay: .2s; }
+.dots i:nth-child(3) { animation-delay: .4s; }
+@keyframes dot { 0%, 80%, 100% { opacity: .25; transform: translateY(0); } 40% { opacity: 1; transform: translateY(-4px); } }
+@media (prefers-reduced-motion: reduce) { .dots i { animation: none; opacity: .7; } }

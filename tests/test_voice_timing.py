@@ -110,7 +110,8 @@ def test_call_then_command_while_still_talking_is_one_request(cfg, tmp_path):
     finally:
         eng.shutdown()
     assert ("user", "Mbak Inem, buka Safari") in seen
-    assert ("reply", "Yes, Master.") in seen and not any(x and x.startswith("Yes Master, ada yang") for _, x in seen)
+    assert any(t == "reply" and x.startswith("Yes, Master.") for t, x in seen)
+    assert not any(x and x.startswith("Yes Master, ada yang") for _, x in seen)
 
 
 def test_wake_reply_keeps_mic_open_and_other_replies_gate_it(cfg, tmp_path):

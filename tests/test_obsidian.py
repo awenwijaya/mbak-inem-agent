@@ -102,9 +102,9 @@ def test_question_answered_from_obsidian(cfg, reg):
     out = [(r.kind, r.text) for r in a.handle("apakah aku ada task yang perlu dikerjakan?")]
     assert out[-1][0] == "chat"
     prompt = llm.calls[-1][-1]["content"]
-    assert "DATA dari Obsidian" in prompt and "perbaiki halaman login [kemarin]" in prompt
+    assert "DATA daftar tugas" in prompt and "perbaiki halaman login [kemarin]" in prompt
     assert events and events[0].startswith("🔧 list_tasks()")
-    assert "DATA dari Obsidian" not in json.dumps(a.history)  # history keeps the clean text
+    assert "DATA daftar tugas" not in json.dumps(a.history)  # history keeps the clean text
 
 
 def test_new_task_command_goes_to_obsidian(cfg, reg, vault):
@@ -113,4 +113,4 @@ def test_new_task_command_goes_to_obsidian(cfg, reg, vault):
     out = [(r.kind, r.text) for r in a.handle("Inem, ingatkan aku ada tugas baru kirim laporan ke Pak Budi", "voice")]
     assert out[0] == ("ack", "Yes, Master.")
     assert "- [ ] kirim laporan ke Pak Budi" in (vault / "Tugas.md").read_text()
-    assert "DATA dari Obsidian" not in llm.calls[0][-1]["content"]  # adding: no task list pre-fetch
+    assert "DATA daftar tugas" not in llm.calls[0][-1]["content"]  # adding: no task list pre-fetch

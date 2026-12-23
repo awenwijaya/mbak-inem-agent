@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import contextlib
 import datetime as dt
 import difflib
 import re
@@ -14,6 +15,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
+from .agent import responder as R
 from .agent.core import ACTIVE, IGNORED, STANDBY, Agent, Pending, Reply
 from .agent.wake import detect_wake
 from .audio.devices import default_input
@@ -46,7 +48,16 @@ class Engine:
         self.spotify = build_service(cfg)  # None unless spotify.enabled
         self._duck_want = False
         self.music_follow_up_s = float(getattr(getattr(cfg, "spotify", None), "follow_up_s", 10) or 0)
-        self.tools = build_registry(cfg, reminders=self.reminders, spotify=self.spotify)
+        from .notion import build_notion
+        self.notion_api, self.notion_tasks = build_notion(cfg)  # (None, None) unless notion.enabled
+        self.notion_sync = None
+        ncfg = getattr(cfg, "notion", None)
+        if self.notion_tasks is not None and self.reminders is not None and getattr(ncfg, "voice_reminders", True):
+            from .notion.reminders import NotionReminderSync
+            self.notion_sync = NotionReminderSync(self.notion_tasks, self.reminders)
+        self.notion_sync_s = float(getattr(ncfg, "reminder_sync_s", 60) or 60)
+        self.tools = build_registry(cfg, reminders=self.reminders, spotify=self.spotify,
+                                    notion=(self.notion_api, self.notion_tasks), llm=self.llm)
         self.selfupdate = getattr(self.tools, "selfupdate", None) if self.tools else None
         self.agent = Agent(cfg, self.llm, load_persona(cfg), history_dir=hist, memory=self.memory, tools=self.tools)
         self.tts = SayTTS(cfg)
@@ -61,6 +72,7 @@ class Engine:
         self.input_mode = "text"
         self.muted = False
         self.activity = ""  # "" | thinking | working | speaking
+        self.processing = False  # a request is being worked on and its answer hasn't come yet (loading indicator)
         self.model_ok = False
         self.model_state = "starting"  # ready | starting | sleeping (unloaded after idle) | down
         self.typing = False  # a front-end says Master is typing (pauses the standby timer)
@@ -78,7 +90,13 @@ class Engine:
         self.wait_user_s = float(getattr(v, "wait_for_user_s", 2.5))
         self.join_s = float(getattr(v, "join_command_s", 8))
         self.join_grace_s = float(getattr(v, "join_grace_s", 0.6))
+        ac = cfg.agent
+        # "Permintaan Master sedang Inem proses, mohon tunggu sebentar.": once per request, when the work is still
+        # going this long after she last spoke (instant answers stay instant). 0 = right away. Off: false.
+        self.notice_on = bool(getattr(ac, "processing_notice", True))
+        self.notice_s = float(getattr(ac, "processing_notice_after_s", 2.0))
         self._hush = False
+        self._join_wait: asyncio.Event | None = None  # set when an utterance was dropped (no command coming)
         self._subs: list[Callable[[dict], None]] = []
         self.log: collections.deque = collections.deque(maxlen=300)
         self._last_state: dict | None = None
@@ -114,6 +132,7 @@ class Engine:
 
     def state(self) -> dict:
         return {"mode": self.agent.mode, "activity": self.activity, "input_mode": self.input_mode,
+                "processing": bool(self.processing and self.agent.working),
                 "muted": self.muted, "mic_open": bool(self.mic and self.mic.is_open), "tts": self.tts.enabled,
                 "pending": bool(self.agent.pending), "model_ok": self.model_ok, "model_state": self.model_state,
                 "mic_fail_reason": self.mic_fail_reason, "hearing": bool(self.mic and self.mic.is_open and self.mic.in_speech),
@@ -140,13 +159,11 @@ class Engine:
         self.agent.on_event = lambda msg: self.emit_threadsafe("tool", text=msg)
         if hasattr(self.llm, "on_status"):
             self.llm.on_status = self._model_starting
+        self.agent.model_ready = lambda: self.model_state == "ready"
         self.push_state(force=True)
-        self.model_ok = await self.loop.run_in_executor(self.work_exec, self.llm.ensure_ready, self.info)
-        self.model_state = "ready" if self.model_ok else "down"
-        if self.model_ok:
-            self.info("Otak Inem (model) siap.")
-        else:
-            self.emit("warn", text="Server model tidak bisa dinyalakan. Inem tetap jalan, tapi akan minta maaf sampai server hidup.")
+        # The model (5-30 s) loads while the mic and Whisper get ready: Master can talk as soon as the app is open.
+        # Music / app commands work at once; anything that needs the model waits for it ("sebentar ya, Master").
+        model = asyncio.ensure_future(self.wake_model(initial=True))
         if self.want_mode == "voice":
             await self.enable_voice()
         else:
@@ -158,8 +175,13 @@ class Engine:
         self.selfupdate = getattr(self.tools, "selfupdate", None) if self.tools else None
         loops = [self.worker(), self.ticker(), self.mic_watcher()] + \
             ([self.background_loop()] if self.reminders or self.code else [])
+        kb = getattr(self.tools, "knowledge", None) if self.tools else None
+        if kb is not None:
+            kb.start()  # keeps the local index of Notion + projects fresh, in its own thread
+        if self.notion_api is not None and not self.notion_api.connected:
+            self.info("Notion belum dihubungkan: jalankan .venv/bin/python -m inem.notion login")
         loops.append(self.device_watcher())
-        self._tasks = [asyncio.create_task(c) for c in loops]
+        self._tasks = [asyncio.create_task(c) for c in loops] + [model]
         if self.reminders and self.reminders.pending():
             n = len(self.reminders.pending())
             self.info(f"{n} pengingat menunggu. Inem akan mengingatkan Master saat waktunya tiba.")
@@ -175,6 +197,9 @@ class Engine:
         self._shut = True
         for t in self._tasks:
             t.cancel()
+        kb = getattr(self.tools, "knowledge", None) if self.tools else None
+        if kb is not None:
+            kb.stop()
         if self.mic:
             self.mic.stop()
         self.tts.stop()
@@ -192,8 +217,8 @@ class Engine:
         self.model_state = "starting"
         self.emit_threadsafe("info", text=text)
 
-    async def wake_model(self):
-        if self.model_state == "ready" or getattr(self, "_waking", False):
+    async def wake_model(self, initial: bool = False):
+        if (self.model_state == "ready" and not initial) or getattr(self, "_waking", False):
             return
         self._waking = True
         self.model_state = "starting"
@@ -203,9 +228,25 @@ class Engine:
             self.model_state = "ready" if self.model_ok else "down"
             if self.model_ok:
                 self.info("Otak Inem (model) siap.")
+                self._spawn(self.warm_model())
+            elif initial:
+                self.emit("warn", text="Server model tidak bisa dinyalakan. Inem tetap jalan, tapi akan minta maaf "
+                                       "sampai server hidup.")
         finally:
             self._waking = False
             self.push_state()
+
+    async def warm_model(self):
+        """Read Inem's long fixed prompt (persona + tools, ~6000 tokens) once in advance, so the first request
+        after a (re)start doesn't wait ~12 s for it: llama-server keeps it in its prompt cache."""
+        try:
+            msgs = await self.loop.run_in_executor(self.work_exec, self.agent.warmup_messages)
+            if msgs and not self.agent.busy:
+                schemas = self.tools.schemas if self.tools else None
+                await self.loop.run_in_executor(None, lambda: self.llm.chat(msgs, tools=schemas, max_tokens=1,
+                                                                            temperature=0))
+        except Exception:
+            pass  # only an optimisation
 
     async def release_model(self, reason: str = "") -> bool:
         if self.agent.busy or self.agent.pending:
@@ -325,6 +366,68 @@ class Engine:
         st = self.memory.store
         return st.search(q, 50) if q else st.all()
 
+    def _knowledge_status(self) -> str | None:
+        kb = getattr(self.tools, "knowledge", None) if self.tools else None
+        if kb is None:
+            return None
+        n_notion, n_proj = kb.index.count("notion"), kb.index.count("project")
+        return (f"{n_notion} halaman Notion, {n_proj} file project (Notion dibaca {kb.synced('notion') or 'belum'}, "
+                f"project dibaca {kb.synced('projects') or 'belum'})")
+
+    def knowledge(self) -> dict:
+        """Everything Inem knows, for the "Yang Inem tahu" view (read-only; runs in a worker thread)."""
+        from .tools.reminders import describe_when
+        now = dt.datetime.now()
+        out: dict = {"memories": [m.__dict__ for m in self.memories()] if self.memory else None,
+                     "reminders": None, "tasks": None, "tools": [], "status": {}, "persona": ""}
+        if self.reminders is not None:
+            out["reminders"] = [{"id": r.id, "text": r.text, "due": r.due.isoformat(timespec="minutes"),
+                                 "when": describe_when(r.due, now), "repeat": r.repeat, "late": r.due < now}
+                                for r in self.reminders.pending()]
+        vault = getattr(self.tools, "vault", None) if self.tools else None
+        if vault is not None:
+            from .tools.obsidian import _day
+            try:
+                today = vault.today()
+                out["tasks"] = {"vault": vault.root.name, "items": [
+                    {"text": t.text, "due": t.due.isoformat() if t.due else None, "time": t.time,
+                     "when": _day(t.due, today) if t.due else "", "late": bool(t.due and t.due < today),
+                     "where": str(t.file.relative_to(vault.root).with_suffix(""))} for t in vault.open_tasks()]}
+            except Exception as e:  # a broken vault must not break the whole view
+                out["tasks"] = {"vault": vault.root.name, "items": [], "error": str(e)}
+        nt = self.notion_tasks
+        if nt is not None:
+            from .notion.tasks import day_word
+            try:
+                today = nt.today()
+                out["tasks"] = {"vault": f"Notion, database {nt.schema().name}", "items": [
+                    {"text": t.title, "due": t.due.isoformat() if t.due else None, "time": t.time,
+                     "when": day_word(t.due, today) if t.due else "", "late": bool(t.due and t.due < today),
+                     "where": t.status} for t in nt.open_tasks(cache_s=30)]}
+            except Exception as e:  # Notion not connected / unreachable: say so in the view
+                msg = e.human() if hasattr(e, "human") else str(e)
+                out["tasks"] = {"vault": "Notion", "items": [], "error": msg}
+        if self.tools:
+            out["tools"] = [{"name": t.name, "description": t.description, "action": t.action}
+                            for t in self.tools.tools.values()]
+        sp = self.spotify
+        api = getattr(sp, "api", None)
+        out["status"] = {
+            "memory": self.memory is not None, "memory_auto": bool(getattr(self.memory, "auto", False)),
+            "voice_id": self.voice_id, "reminders": self.reminders is not None,
+            "obsidian": vault.root.name if vault is not None else None,
+            "notion": None if self.notion_api is None else (
+                "tersambung" + (f", database tugas {self.notion_tasks._schema[1].name}" if self.notion_tasks._schema else "")
+                if self.notion_api.connected else "belum dihubungkan (python -m inem.notion login)"),
+            "knowledge": self._knowledge_status(),
+            "spotify": None if sp is None else ("web" if api and api.client_id and api.logged_in else "app"),
+            "web_search": bool(getattr(self.tools, "web", None)) if self.tools else False,
+            "code": bool(getattr(self.tools, "code", None)) if self.tools else False,
+            "self_update": bool(self.selfupdate), "model": self.model_state}
+        with contextlib.suppress(OSError):
+            out["persona"] = load_persona(self.cfg)
+        return out
+
     async def forget(self, ids: list[int] | str):
         if not self.memory:
             return self.info("Fitur ingatan dimatikan (memory.enabled di config.yaml).")
@@ -353,32 +456,49 @@ class Engine:
         return e[0] if t_start < end and t_end > e[1] else None
 
     async def on_utterance(self, audio, t_end: float | None = None):
+        queued = False
+        try:
+            queued = await self._hear(audio, t_end)
+        finally:
+            if not queued and self._join_wait is not None:
+                self._join_wait.set()  # "Mbak Inem" + (noise that was dropped): don't keep waiting for a command
+
+    async def _hear(self, audio, t_end: float | None = None) -> bool:
+        """Check + transcribe one utterance; True if it was put in the queue."""
         if self.muted or self.input_mode != "voice":
-            return
+            return False
         t_end = t_end or time.monotonic()
         t_start = t_end - len(audio) / 16000
         echo = self._echo_for(t_start, t_end)
         prompt = None
+        barged = False
         if echo:
             bt = self._barge_t
             if bt is not None and t_start < bt < t_end:
+                barged = True
                 # Master talked over her: she stopped at bt, so keep only from just before Master began
                 audio = audio[max(0, int((bt - 0.6 - t_start) * 16000)):]
             else:
                 prompt = echo  # helps Whisper write her part exactly, so it can be removed
         if self.enrolling:
-            return await self._enroll_step(audio)
+            await self._enroll_step(audio)
+            return False
         # Only Master, close to the Mac: other people, the TV, far-away voices and her own echo are ignored
         chk = await self.loop.run_in_executor(self.spk_exec, self._check_speaker, audio, t_start, bool(echo))
         if not chk.accepted:
             self.ignored += 1
             self.emit("ignored", reason=chk.reason, score=chk.score)
             self.push_state()
-            return
+            return False
         try:
             tr = await self.loop.run_in_executor(self.stt_exec, self.stt.transcribe, audio, prompt)
             if echo:  # heard while she said the wake reply: keep only Master's words
+                raw = tr.text
                 tr.text = strip_echo(tr.text, echo)
+                if not tr.text and barged and echo == speakable(R.WAKE_ACK) and detect_wake(raw).found:
+                    # Master called her again over her reply (she stopped for it): that call is Master's, even
+                    # though "Inem" is also one of her own words. Answer it instead of going quiet.
+                    tr.text = "Inem"
                 if not tr.text and prompt and len(audio) / 16000 > 1.5:
                     # With her sentence as the hint Whisper can write only her part and drop Master's words
                     # spoken under it; listen once more without the hint.
@@ -387,16 +507,18 @@ class Engine:
                     if len(tr.text.split()) < 2:  # a lone leftover is usually her own word misheard
                         tr.text = ""
                 if not tr.text:
-                    return
+                    return False
         except Exception as e:
-            return await self.fallback_to_text(f"pengenalan suara gagal ({type(e).__name__})")
+            await self.fallback_to_text(f"pengenalan suara gagal ({type(e).__name__})")
+            return False
         finally:
             del audio  # standby audio is never kept
         if not echo and is_garbage(tr):
-            return
+            return False
         if self._is_echo(tr.text):
-            return
+            return False
         await self.queue.put((tr.text, "voice"))
+        return True
 
     def _check_speaker(self, audio, t_start: float, echo: bool):
         if not echo:
@@ -530,16 +652,45 @@ class Engine:
         if not self.queue.empty():
             nxt = self.queue.get_nowait()
         elif self.mic and self.mic.is_open and self.mic.in_speech:
-            try:
-                nxt = await asyncio.wait_for(self.queue.get(), self.join_s)
-            except asyncio.TimeoutError:
+            nxt = await self._next_heard(self.join_s)
+            if nxt is None:  # nothing usable came (noise, another voice, timeout): answer the call now
                 return text
         else:
             return text
-        if nxt[1] != "voice" or detect_wake(nxt[0]).found:
+        if nxt[1] != "voice":
             self._carry.append(nxt)
             return text
+        w = detect_wake(nxt[0])
+        if w.found:  # called twice ("Inem … Inem!"): one answer; "Inem … Inem, buka Chrome": that request
+            return nxt[0] if w.remainder else text
         return f"{text.rstrip(' .!?,')}, {nxt[0]}"
+
+    async def _next_heard(self, timeout: float):
+        """The next queued input, or None if nothing usable comes: the utterance being heard was dropped (noise,
+        another voice, a Whisper guess) and Master isn't talking any more, or the time ran out."""
+        deadline = time.monotonic() + timeout
+        get = asyncio.ensure_future(self.queue.get())
+        try:
+            while True:
+                self._join_wait = asyncio.Event()
+                dropped = asyncio.ensure_future(self._join_wait.wait())
+                done, _ = await asyncio.wait({get, dropped}, timeout=max(0.0, deadline - time.monotonic()),
+                                             return_when=asyncio.FIRST_COMPLETED)
+                dropped.cancel()
+                if get in done:
+                    return get.result()
+                if dropped not in done:
+                    return None  # time is up
+                await asyncio.sleep(0.05)
+                if get.done():
+                    return get.result()
+                if not (self.mic and self.mic.is_open and self.mic.in_speech):
+                    return None  # that was all, and it was not Master's command
+                # dropped, but someone is talking again right now: give that utterance its chance too
+        finally:
+            self._join_wait = None
+            if not get.done():
+                get.cancel()
 
     async def _wait_user_done(self):
         """Don't start talking while Master is still speaking (briefly; the mic hands over what it has anyway)."""
@@ -607,14 +758,25 @@ class Engine:
         self._hush = False
         self.agent.set_busy(True)
         self.activity = "thinking"
+        self.processing = True
         self.push_state()
         gen = self.agent.handle(text, source)
         pending = None
+        turn = {"last": time.monotonic(), "notice": None, "said": False}
         try:
             while True:
-                reply = await self.loop.run_in_executor(self.work_exec, next, gen, None)
+                reply = await self._next_reply(gen, turn, lambda: pending)
+                if turn["notice"] is not None:
+                    await turn["notice"]  # "mohon tunggu sebentar" is said to the end before the answer
+                    turn["notice"] = None
                 if reply is None:
                     break
+                if reply.text == R.MODEL_WAIT or (reply.kind == "ack" and "sebentar" in reply.text.lower()):
+                    turn["said"] = True  # she already said she is getting ready: one "please wait" is enough
+                elif reply.kind == "ack" and reply.text == R.YES and turn["said"]:
+                    continue  # "mohon tunggu sebentar" was the acknowledgement already
+                if reply.kind not in ("ack", "wait"):
+                    self.processing = False  # the answer (or a question back) is here: loading indicator off
                 if reply.kind == IGNORED:  # heard while ACTIVE but not meant for Inem: no answer
                     self.ignored += 1
                     self.emit("hint", text=f"Diabaikan ({reply.text}). Panggil 'Mbak Inem' kalau itu untuk Inem")
@@ -627,22 +789,50 @@ class Engine:
                 if reply.kind == "ack":
                     pending = asyncio.create_task(self.speak(reply.text))  # say it while the task runs
                     self.activity = "working"
+                elif reply.kind == "song":
+                    pending = None
+                    await self.speak(reply.text, audio=reply.audio)  # sung, the lyrics are only shown
                 else:
                     pending = None
                     await self.speak(reply.text, listen=reply.kind == "wake" and source == "voice")
+                turn["last"] = time.monotonic()
                 self.push_state()
             if pending:
                 await pending
         finally:
             self.activity = ""
+            self.processing = False
             self.agent.set_busy(False)
             self.push_state()
 
-    async def speak(self, text: str, listen: bool = False):
-        """Say it. listen=True (wake reply) keeps the mic open so a command said right away isn't lost."""
+    async def _next_reply(self, gen, turn: dict, ack):
+        """The agent's next reply. While it works on a request (not on talk that wasn't for her) and nothing was said
+        for notice_s, she says once: "Permintaan Master sedang Inem proses, mohon tunggu sebentar." """
+        fut = self.loop.run_in_executor(self.work_exec, next, gen, None)
+        while True:
+            done, _ = await asyncio.wait({fut}, timeout=0.1)
+            if done:
+                return fut.result()
+            self.push_state()  # the loading indicator comes on as soon as the input is taken as a request
+            if not self.notice_on or turn["said"] or not self.agent.working or self.agent.pending:
+                continue
+            a = ack()
+            if a is not None and not a.done():
+                turn["last"] = time.monotonic()  # still saying "Yes, Master."
+                continue
+            if time.monotonic() - turn["last"] >= self.notice_s:
+                turn["said"] = True
+                self.emit("reply", kind="wait", text=R.PROCESSING, wave=False)
+                turn["notice"] = asyncio.ensure_future(self.speak(R.PROCESSING))
+
+    async def speak(self, text: str, listen: bool = False, audio: str | None = None):
+        """Say it (audio: play that .wav instead, a song). listen=True (wake reply) keeps the mic open so a command
+        said right away isn't lost."""
         if not self.tts.enabled or self._hush:
             return
         await self._wait_user_done()
+        if audio:
+            listen = False  # her own singing must not be heard as Master talking
         self._recent_spoken = (self._recent_spoken + [speakable(text)])[-4:]
         prev = self.activity
         self.activity = "speaking"
@@ -659,7 +849,10 @@ class Engine:
                     self._barge_t = None
                     self._barge = BargeIn(env, frame, time.monotonic(), noise=self.mic.noise_rms)
                 self.emit_threadsafe("speak", envelope=env, frame=frame)
-            done = await self.loop.run_in_executor(self.tts_exec, self.tts.speak, text, on_audio)
+            if audio:
+                done = await self.loop.run_in_executor(self.tts_exec, self.tts.play, audio, on_audio)
+            else:
+                done = await self.loop.run_in_executor(self.tts_exec, self.tts.speak, text, on_audio)
             if not done and self.tts.interrupted:
                 self._hush = True
         finally:
@@ -713,8 +906,13 @@ class Engine:
     # ---- reminders ("Inem, ingatkan aku jam 12 untuk makan siang") ------------------------
     async def background_loop(self):
         """Things Inem says on her own: due reminders and finished Claude Code jobs."""
+        last_notion = -1e9
         while True:
             await asyncio.sleep(1)
+            if self.notion_sync is not None and self.notion_api.connected and \
+                    time.monotonic() - last_notion >= self.notion_sync_s:
+                last_notion = time.monotonic()  # timed tasks in Notion become spoken reminders
+                await self.loop.run_in_executor(None, self.notion_sync.safe_sync)
             try:
                 due = self.reminders.due() if self.reminders else []
                 jobs = self.code.finished() if self.code else []
@@ -782,6 +980,8 @@ class Engine:
             self.info(f"Pengingat terlewat (Inem tidak menyala jam {r.due:%d-%m %H.%M}): {r.text}")
             return
         self.reminders.mark_delivered(r, now)  # first, so it is never said twice
+        if self.notion_sync is not None and r.notion_id and r.repeat == "daily":
+            self.loop.run_in_executor(None, self.notion_sync.delivered, r)  # its Notion row shows the next time
         text = reminder_message(r, now, late=late_s > 120)
         await self._wait_quiet()
         if self.notify:

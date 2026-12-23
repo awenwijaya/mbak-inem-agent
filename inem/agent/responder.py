@@ -5,6 +5,9 @@ import re
 
 YES = "Yes, Master."
 WAKE_ACK = "Yes Master, ada yang bisa Inem bantu?"
+WAKE_AGAIN = "Nggih, Master?"  # called again right after the wake reply (often over it): short, then listen
+MODEL_WAIT = "Sebentar ya, Master, otak Inem masih bersiap."
+PROCESSING = "Permintaan Master sedang Inem proses, mohon tunggu sebentar."  # the work takes a while  # the model is still loading (just opened / woke up)
 STANDBY_ACK = "Nggih, Master. Inem standby dulu, panggil saja kalau perlu."
 FAIL_PREFIX = "Maaf, Inem belum bisa melakukan itu karena"
 CONFUSED = "Maaf Master, Inem tidak mengerti maksud Master apa."  # fixed wording for odd / nonsensical requests
@@ -117,6 +120,12 @@ def looks_nonsense(text: str) -> bool:
         return False  # just numbers: may be an answer ("12")
     odd = [w for w in words if _CONSONANT_RUN.search(w) or _SAME_CHAR.search(w)]
     return len(odd) * 2 >= len(words)
+
+
+def declines(body: str) -> bool:
+    """A command's answer that is not 'done': didn't understand, can't do it, or asks back. No 'Yes, Master.' first."""
+    b = (body or "").strip()
+    return b == CONFUSED or b.startswith(FAIL_PREFIX) or bool(re.match(r"^\W*maaf\b", b, re.I)) or "?" in b
 
 
 def finalize_command(body: str) -> str:

@@ -85,6 +85,20 @@ class OpenAICompatBackend(LLMBackend):
         except httpx.HTTPError:
             return False
 
+    def can_see(self) -> bool | None:
+        """Does the running model have its eyes (llama-server --mmproj)? None: not running / cannot tell."""
+        try:
+            r = httpx.get(self.base + "/props", headers=self.headers, timeout=3)
+            return bool(((r.json() or {}).get("modalities") or {}).get("vision")) if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            return None
+
+    def restart(self) -> bool:
+        """Start our own llama-server again (e.g. with new arguments). Only a server Inem started herself."""
+        if not self.release():
+            return False
+        return self.ensure_ready(self.on_status)
+
     # ---- lifecycle ------------------------------------------------------
     def _can_start(self) -> bool:
         return self.kind == "llamacpp" and bool(getattr(self.cfg, "auto_start", False))

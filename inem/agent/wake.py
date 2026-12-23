@@ -21,6 +21,10 @@ _INEM_BARE = r"(?:(?:bu|ibu|yu|dik|dek)\s+)?(?:i+ne+m+|ine['’]?m)"  # strict s
 _END_WORD = r"(?![\w/\-]|\.\w)"
 BARE_START_RE = re.compile(rf"^\W*(?:{_FILLERS}\W+)*{_INEM_BARE}{_END_WORD}", re.IGNORECASE)
 BARE_END_RE = re.compile(rf"(?:^|(?<=[\s,]))(?<![/.~\-]){_INEM_BARE}[\s.!?…]*$", re.IGNORECASE)
+# Only the call and nothing else ("Inem?"): Whisper often spells a lone call "Innen.", "Inen." or "Inim."
+# Those count only as the WHOLE utterance. Never "Enem."/"Enam."/"Ini." (Whisper's usual guesses on noise).
+_INEM_LOOSE = r"(?:i+n+e+[mn]+|i+n+[ia]+m+)"
+LONE_CALL_RE = re.compile(rf"^\W*(?:{_FILLERS}\W+)*(?:(?:{_MBAK}|bu|ibu|yu|dik|dek)[\s,]*)?{_INEM_LOOSE}\W*$", re.IGNORECASE)
 
 
 @dataclass
@@ -56,7 +60,7 @@ def detect_wake(text: str) -> WakeMatch:
         return WakeMatch(False)  # "cukup, Inem" sends her to standby, it never wakes her
     m = WAKE_RE.search(text) or BARE_START_RE.search(text) or BARE_END_RE.search(text)
     if not m:
-        return WakeMatch(False)
+        return WakeMatch(bool(LONE_CALL_RE.match(text)))
     before, after = text[: m.start()], text[m.end():]
     before = _FILLER_RE.sub("", before)
     rest = _tidy(f"{_tidy(before)} {after}" if _tidy(before) else after)

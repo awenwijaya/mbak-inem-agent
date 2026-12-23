@@ -42,12 +42,26 @@ def cfg(tmp_path):
     c.code.project_roots = [str(tmp_path / "projects")]  # never Master's real projects
     c.code.data_dir = str(tmp_path / "code_jobs")
     c.obsidian.vault = str(tmp_path / "vault")  # never Master's real Obsidian vault (absent = tools off)
+    c.obsidian.enabled = True  # the old Obsidian tests (Master now uses Notion: obsidian.enabled false in config.yaml)
     c.llm.auto_start = False  # tests must never launch the real 48 GB model
     c.speaker.voiceprint = "/nonexistent/inem-test/voiceprint.npz"  # never use Master's real voiceprint
     c.web_search.enabled = False  # tests never go to the internet (test_web uses a fake client)
     c.tools.apps.enabled = False  # never drive Master's real apps (test_macapps builds fakes explicitly)
+    c.screen.enabled = False  # never read Master's real screen (test_screen uses a fake backend)
+    c.sing.enabled = False
+    c.notifications.enabled = False
+    c.lyrics.enabled = False
+    c.briefing.enabled = False
+    c.calendar.enabled = False
+    c.vision.enabled = False  # never runs `say` for songs (test_sing uses a fake voice)
+    c.sing.cache_dir = str(tmp_path / "songs")
     c.spotify.enabled = False  # never control Master's real Spotify (tests build fakes explicitly)
     c.spotify.token_file = str(tmp_path / "spotify_token.json")
+    c.notion.enabled = False  # never Master's real Notion (test_notion uses a fake API)
+    c.notion.token_file = str(tmp_path / "notion_token.json")
+    c.knowledge.enabled = False  # never index Master's real projects/Notion (test_knowledge builds its own)
+    c.knowledge.db_path = str(tmp_path / "knowledge.db")
+    c.knowledge.project_roots = [str(tmp_path / "projects")]
     c.self_update.root = str(tmp_path / "inem-self")  # never Inem's real code (test_selfupdate builds a fake one)
     c.self_update.state_dir = str(tmp_path / "self_update")
     return c

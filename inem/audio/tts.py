@@ -76,6 +76,18 @@ class SayTTS:
                 pass
             return self._run(["afplay", str(wav_path)])
 
+    def play(self, wav_path: str | Path, on_audio=None) -> bool:
+        """Play a ready .wav (a song) the same interruptible way. Returns False if interrupted or disabled."""
+        if not self.enabled or not Path(wav_path).exists():
+            return False
+        self.interrupted = False
+        if on_audio is not None:
+            try:
+                on_audio(envelope(Path(wav_path)), FRAME_S)
+            except Exception:
+                pass
+        return self._run(["afplay", str(wav_path)])
+
     def stop(self):
         self.interrupted = True
         p = self._proc

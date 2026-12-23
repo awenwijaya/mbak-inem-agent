@@ -33,7 +33,8 @@ cd mbak-inem
 uv python install 3.12
 uv venv --python 3.12 .venv
 uv pip install --python .venv/bin/python numpy pyyaml httpx psutil mlx mlx-whisper onnxruntime sounddevice \
-    prompt_toolkit sherpa-onnx pypdf fastapi uvicorn websockets pyobjc-core pyobjc-framework-cocoa pytest
+    prompt_toolkit sherpa-onnx pypdf fastapi uvicorn websockets pyobjc-core pyobjc-framework-cocoa pytest \
+    pyobjc-framework-EventKit
 mkdir -p data/models
 curl -L -o data/models/silero_vad.onnx https://github.com/snakers4/silero-vad/raw/master/src/silero_vad/data/silero_vad.onnx
 curl -L -o data/models/speaker_resnet34_LM.onnx \
@@ -61,11 +62,22 @@ The first time you use voice, macOS asks to allow the **terminal app** to use th
 | You | Inem |
 |---|---|
 | "Mbak Inem" or "Inem" | "Yes Master, ada yang bisa Inem bantu?" → ACTIVE |
+| "Inem" again right after that (or over it) | "Nggih, Master?" (short), then she listens |
 | "Mbak Inem, buka Safari" / "Inem buka Google Chrome" | "Yes, Master." then the result |
 | follow-ups while ACTIVE | no need to call her again |
 | "cukup, Inem" or 30 s idle | back to STANDBY |
 | something odd she can't make sense of ("asdfgh", random words) | "Maaf Master, Inem tidak mengerti maksud Master apa." (fixed wording, set in code; a real clarifying question is still allowed) |
+| a request while the model is still loading (app just opened, or it was resting) | "Sebentar ya, Master, otak Inem masih bersiap." then the answer |
 | anything else in STANDBY | ignored (standby audio is never saved or shown) |
+
+When "Yes, Master." comes: clear commands handled in code (music, "buka Google Chrome", new tab, new Word
+document, WhatsApp) get it at once. A command the model works out gets it as soon as the model starts acting
+on it (its first tool call), so a request she then can't understand or can't do is answered only with that
+("Maaf ..."), never "Yes, Master." followed by "Maaf, Inem tidak mengerti".
+
+Right after the app opens, the mic and Whisper start while the model is still loading (5–30 s): commands that
+need no model work at once, the rest wait for it. Once loaded, her long fixed prompt is read in advance, so
+the first answer doesn't take an extra ~12 s.
 
 Shortcuts: **Ctrl-T** voice/typing · **Ctrl-G** mute mic · **Ctrl-X** stop her talking · **Ctrl-D** quit.
 Commands: `/voice /text /mute /unmute /tts on|off /standby /status /restart /quit`.
@@ -83,7 +95,10 @@ You can say "Mbak Inem", wait, and then give the command:
 Settings: `vad.listen_during_wake_reply`, `join_grace_s`, `join_command_s`, `wait_for_user_s` in `config.yaml`.
 
 A bare "Inem" wakes her when you address her (start or end of the sentence: "Inem, buka Chrome",
-"buka Chrome, Inem"), not when someone mentions her mid-sentence ("tadi Inem bilang ...").
+"buka Chrome, Inem"), not when someone mentions her mid-sentence ("tadi Inem bilang ..."). Said alone, the
+spellings Whisper often writes for it ("Innen.", "Inen.", "Inim.") count too (never "Enem."/"Enam."). Calling
+twice before she answers gets one answer, and if a sound right after the call turns out not to be you
+(noise, TV, another voice) she answers the call at once instead of waiting `join_command_s`.
 
 ### Which microphone
 She uses **the mic macOS is using** (`input.device: system`) and switches live: put on AirPods and macOS
@@ -130,11 +145,12 @@ Stored only in `data/memory.db` (SQLite, full-text search).
 | "baca / ringkas file X" (txt, md, PDF, Word, RTF...) | `read_file` | no |
 | "buka Safari", "buka file X" | `open_app`, `open_path` | no |
 | "bikin catatan ..." | `create_note` (Apple Notes, **On My Mac** only) | no |
-| "ingatkan aku jam 12 untuk makan siang", "ingetin 10 menit lagi ..." | `set_reminder` (Inem says it out loud, see below) | no |
+| "ingatkan aku jam 12 untuk makan siang", "ingetin 10 menit lagi ..." | `set_reminder` (a Notion row + Inem says it out loud) | no |
 | "pengingat apa saja?", "batalkan pengingat makan siang" | `list_reminders`, `cancel_reminder` | no |
-| "ada tugas baru: kirim laporan besok", "ingatkan aku ada tugas ... jam 3" | `add_task` (Obsidian, see below) | no |
-| "apakah aku ada task yang perlu dikerjakan?" | `list_tasks` (read from Obsidian first, always) | no |
-| "tugas laporan sudah selesai" | `complete_task` (ticks it in Obsidian) | no |
+| "ada tugas baru: kirim laporan besok", "ingatkan aku ada tugas ... jam 3" | `add_task` (Notion, see below) | no |
+| "apakah aku ada task yang perlu dikerjakan?", "pekerjaan apa yang masih pending?" | `list_tasks` (read from Notion first, always) | no |
+| "tugas laporan sudah selesai" | `complete_task` (Status Done in Notion) | no |
+| "Sinar Jaya minta kirim berapa?", "project production tracker sudah sampai mana?" | `search_knowledge`, `read_notion_page`, `project_info` (Notion first, then projects) | no |
 | "di app.py ganti teks X jadi Y", "ubah port di config jadi 9000" | `read_code` + `edit_file` (local, diff on screen) | **yes** |
 | "pakai Claude Code: di project mbak inem tambahkan fitur ..." | `delegate_to_claude` (background) | **yes** |
 | "batalkan perubahan terakhir" | `undo_code_change` | **yes** |
@@ -143,6 +159,14 @@ Stored only in `data/memory.db` (SQLite, full-text search).
 | "putar lagu Kangen Dewa 19", "putar playlistku Kerja", "putar lagu yang aku suka" | `spotify_play` (see Spotify below) | no |
 | "pause lagunya", "lagu berikutnya", "kecilkan volume", "simpan lagu ini" | `spotify_control` | no |
 | "lagu apa ini?", "playlist aku apa saja?" | `spotify_now_playing`, `spotify_playlists` | no |
+| "buka WhatsApp" → "buka chat dengan Dzakir Uqail", "buka grup Automation Team" | `whatsapp_open_chat` (see WhatsApp below) | no |
+| "cari kontak Budi di WhatsApp" | `whatsapp_find_contact` | no |
+| "apa yang ada di layar?", "baca layar" | `read_screen` (front window, read in code first) | no |
+| "buka Notes" → "buka catatan Belanja", "buka Wi-Fi" in System Settings, "klik tombol Simpan", "buka tab YouTube" | `screen_press` (see Other apps below) | only send/delete/buy/close buttons and switches |
+| "cari rapat di Notes" | `app_search` (the app's own search box) | no |
+| "scroll ke bawah" | `screen_scroll` | no |
+| "nyanyi dong", "nyanyikan selamat ulang tahun untuk Budi", "nyanyikan lagu tentang kopi" | `sing_song` (see Singing below) | no |
+| "ada notifikasi apa?", "ada pesan masuk?", "bacakan notifikasi" | `read_notifications` (see Notifications below) | no |
 | "buat pengingat di aplikasi Reminders ..." | `create_reminder` (Apple Reminders, **On My Mac** only) | no |
 | "buat file X" | `create_file` | only if it would overwrite |
 | "tambahkan ... ke file X" | `append_file` | **yes** |
@@ -180,15 +204,41 @@ mengingatkan: makan siang."*, shows it in the web UI / menu bar bubble, and post
   listed as missed.
 - She waits until Master has finished talking and she has finished her current answer before speaking.
 
-### Tasks in Obsidian
-Master's tasks live in the Obsidian vault (`obsidian.vault`, now `~/Documents/Obsidian Vault`; a vault inside
-iCloud is refused). Plain Markdown files are edited directly, so no plugin is needed and Obsidian updates live.
-- New tasks are appended to `Tugas.md` as checkboxes: `- [ ] kirim laporan 📅 2026-12-17 ⏰ 15:00 ➕ 2026-12-16`
-  (Tasks-plugin compatible). If Master says a time, a spoken reminder is set too. The same task is not written twice.
-- "Ada tugas apa?" scans **every note** in the vault for open `- [ ]` items (also ones Master wrote by hand,
-  `.obsidian`/`.trash` skipped) and answers overdue → today → later → no date. The vault is read **in code before
-  the model answers**, so she can't invent tasks.
-- "Tugas X sudah selesai" ticks it: `- [x] ... ✅ 2026-12-16`.
+### Notion: tasks, reminders and everything about Master
+Master's pending work lives in a **task database in Notion**, and that is where Inem reads and writes it:
+- "Ada pekerjaan apa yang masih pending?" / "ada tugas apa?" → the open rows of the task database are read **in code
+  before the model answers** (overdue → today → later → no date), so she can't invent tasks.
+- "Ada tugas baru: kirim laporan besok" → a new row. "Ingatkan saya kirim invoice jam 3 sore" / "... hari Jumat jam 9"
+  → a new row with that date and time, **and** she says it out loud then. "Tugas X sudah beres" → Status Done.
+- **Spoken reminders come from Notion:** every open row with a date *and time* is said out loud at that time, also
+  rows Master wrote in Notion directly. Moved in Notion → the reminder moves; ticked off/deleted → it is dropped. The
+  local `data/reminders.db` only mirrors Notion (so a reminder still fires when Notion is unreachable, and nothing is
+  said twice). If Notion can't be written, the reminder is kept locally and she says it wasn't saved to Notion.
+- The columns are found from the database itself: its title, a **Status** column (done = the options in its
+  *Complete* group) or a checkbox, and a date column (Due/Deadline/Tenggat/Tanggal...). Any names work.
+- **Questions about Master** ("Sinar Jaya minta kirim berapa kodi?", "isi SOP packing apa?") are looked up in the
+  Notion pages shared with Inem first, then in the projects (below). Notion's own search only matches titles, so
+  Inem keeps a local searchable copy of the shared pages (and their database columns) in `data/knowledge.db`,
+  refreshed every `notion.index_minutes` (only pages edited since are read again). It never leaves this Mac.
+
+Setup (once):
+1. https://www.notion.so/profile/integrations → *New integration* (internal connection), name it "Mbak Inem",
+   capabilities Read/Update/Insert content. Copy its token (Configuration → Show).
+2. `.venv/bin/python -m inem.notion login` → paste the token (it is not shown; stored in `data/notion_token.json`,
+   chmod 600, git-ignored, blocked for Inem's file tools). The token is never typed into a chat.
+3. In Notion open the task database (and any page Inem may read) → **⋯ → Connections → Mbak Inem**. Sub-pages follow.
+4. `.venv/bin/python -m inem.notion status` shows what Inem sees and which database she uses for tasks. Several task
+   databases: `python -m inem.notion use "Nama Database"` (or `notion.tasks_database`). `sync` re-reads everything now.
+Notion API: Notion-Version `2026-12-01`, ~3 requests/s, waits out 429s. The old Obsidian task tools are off
+(`obsidian.enabled: false`); they come back only if `notion.enabled` is false.
+
+### Projects on this Mac as a source
+Every folder in `knowledge.project_roots` (`~/Documents/Projects`) is one project. Inem indexes their text files
+(for a git repo only the files git doesn't ignore, so no `node_modules`/`.venv`/`data`; secrets like `.env` and
+`*token.json` are never read; files over `knowledge.max_file_kb` only in part) plus one overview per project
+(README, description, git branch, last commits, uncommitted changes). Questions naming a project put its overview
+first ("project production tracker sudah sampai mana?"). Tools: `search_knowledge`, `read_notion_page`,
+`project_info`. First index of 16 projects (~3,100 files): ~30 s, then a few seconds every `knowledge.project_minutes`.
 
 ### Code changes
 Two ways, the model picks (or Master says "pakai Claude Code"):
@@ -258,6 +308,160 @@ How it behaves:
 - Spotify's personal-app API in 2026: search returns at most 10 results and "artist top tracks" no longer exists,
   so artists are played as the artist itself.
 
+### WhatsApp: opening chats from what is on screen
+"Inem, buka WhatsApp" → "buka chat dengan Dzakir Uqail" → that chat is open. No model needed, so it also works while
+the model is still loading.
+- **Context:** after "buka WhatsApp" (for `screen.whatsapp_context_s`, 5 min), or whenever WhatsApp is the app in
+  front, "buka chat (dengan/sama) X", "buka grup X", "chat sama X", "cari kontak X" and even "buka X" (only if a chat
+  called X is on screen) mean WhatsApp. Elsewhere they go to the model, which is told which app is in front.
+- **Names as heard:** the name is matched loosely against the chat list WhatsApp shows ("Zakir Ukail" → "Dzakir
+  Uqail - Karya Abadi", "grup automation tim" → "Automation Team"). Not on screen: she types it into WhatsApp's search
+  (only after checking the keyboard focus really is in the search box, never in a message box, and that the box
+  then shows exactly that text) and matches the results. Several close matches: she names them and asks
+  "Yang mana, Master?" → "yang kedua". Nothing found: she says so and empties the search box again.
+- **Checked:** after pressing a chat she reads the conversation header; she only says "sudah terbuka" when it shows
+  that chat. She never types or sends a message.
+- How it works (WhatsApp 26.49, Catalyst, Dec 2026): she reads WhatsApp's Accessibility tree (each chat row is a
+  button labelled with its name). Rows of the plain chat list ignore presses, rows of search results don't, so when a
+  press doesn't open the chat she searches for the exact name shown on screen and presses that result. The search
+  results and the chat list behind them are both in the tree; the pane with section headings is the one on screen.
+- **Permission (once):** System Settings > Privacy & Security > **System & App Protection Override** (that is what
+  macOS 27.3 calls Accessibility for apps that aren't assistive tools) → switch on **Mbak Inem**. Apps can't pop up
+  that prompt any more; Inem's first attempt puts her in the list. It works without restarting her.
+- Debug: start with `INEM_SCREEN_DEBUG=1` (e.g. `open --env INEM_SCREEN_DEBUG=1 -a "Mbak Inem"`): every step goes to
+  `logs/menubar.log` with the window's structure, texts masked (only time labels and UI words are shown).
+
+### Other apps: the same flow, by what their window shows
+"Inem, buka Notes" → "buka catatan Belanja Bulanan"; "buka System Settings" → "buka Bluetooth"; "buka Finder" →
+"buka folder Downloads"; in Notion "buka halaman Roadmap"; in Chrome "buka tab YouTube"; anywhere "klik tombol
+Simpan", "pilih Bluetooth", "cari rapat di Notes", "scroll ke bawah", and "yang kedua" after she lists choices. Clear
+commands run in code (no model); anything else goes to the model, which has the same tools (`screen_press`,
+`app_search`, `screen_scroll`) and is told which app is in front.
+- **Which app:** the one named ("... di Notes", opened first if needed), else the one in front. "buka pengaturan X"
+  from another app means System Settings. A bare "buka X" (no "catatan"/"folder"/"tombol"...) counts only for
+  `screen.apps_context_s` (5 min) after Inem opened or used that app, and only when X clearly is on screen.
+- **How:** the window's Accessibility tree is read and the name matched loosely ("wifi" → "Wi-Fi"); a title and the
+  preview line under it count as one row. Not on screen: typed into the app's own search box (only with the keyboard
+  focus surely in that box, never in a text or message field, never in a terminal), then the results are matched.
+  Pressed with AXPress or a click; when nothing changes and it is a list row, opened like Master would (AXOpen or a
+  double click). "klik X" that isn't on screen is also looked for in the menu bar. She says what she sees afterwards
+  ("sudah Inem buka", or honestly "tampilannya belum terlihat berubah").
+- **Finder** goes through Finder's own scripting: the folder shown and its items, plus Downloads/Documents/Desktop...;
+  every path passes the file policy (cloud folders and secrets refused). **Chrome/Safari tabs** by their title.
+  Chromium/Electron apps (Notion, VS Code) are asked to build their Accessibility tree (`AXManualAccessibility`).
+- **Web pages in Chrome** (Telegram Web, Gmail...): Chrome shows a page's content to Accessibility only when a screen
+  reader asks; `AXManualAccessibility` is not enough. So when Chrome (or Edge, Brave, Arc...) shows Inem only its
+  toolbar, she sets the flag VoiceOver sets (`AXEnhancedUserInterface`) and reads again for up to 3 s. It stays on
+  until Chrome quits (Chrome then uses a little more memory). In Telegram Web each chat row is a link holding a
+  button with the chat's name, so "buka Galih Saputra" presses that. Rows scrolled out of a list stay in the tree
+  as 1-px lines: those are never pressed. Inem does not type into web pages' own search boxes (a page's text field
+  may be a message box).
+- **List rows are named by their first line.** A web list row (one link holding the name, then the last message)
+  counts only by its name: "buka Galih" opens "Galih Saputra", never the group whose last message reads
+  "Galih: ...". When a row fits the name, loose texts elsewhere (a message from Galih) are not pressed.
+- **Tabs:** "buka tab Telegram" goes to the browser even when another app is in front; when Chrome's scripting
+  lists no such tab (it listed none on this Mac), the tab strip in the window is used ("Telegram - Pinned").
+- **Safety:** buttons that send, delete, buy, pay, close, install, share... and switches (System Settings toggles)
+  are only pressed after "ya, lanjut". When a name is both a sidebar item and a switch ("Wi-Fi"), she presses the
+  item, never the switch. Password managers are never read; WhatsApp keeps its own flow (above).
+
+### Notifications: only messages, one by one
+"Inem, ada notifikasi apa?", "ada pesan masuk?", "cek notif dong", "siapa yang kirim pesan?" (no model). She reads
+each message notification in turn, newest first: "Ada 3 notifikasi pesan. Notifikasi pertama dari aplikasi
+WhatsApp, Yoga Prasetyo mengatakan bahwa ... Notifikasi kedua dari aplikasi WhatsApp, Fajar di grup Tim Desain
+mengirim stiker. Notifikasi ketiga dari aplikasi WhatsApp Web, Info Toko mengirim pesan."
+- **Only messaging:** WhatsApp, Messages, Telegram, Signal, LINE, Messenger, Slack, Discord, Teams, WeChat, Viber,
+  Skype, FaceTime, and Chrome's notifications from web.whatsapp.com / web.telegram.org. Everything else (mail,
+  promos, calendar, other sites in Chrome) is skipped.
+- **As said:** WhatsApp puts the person in the title and the group in the subtitle ("Fajar di grup Tim Desain"); a
+  company after " - " and WhatsApp's "~ " are left out of names; photos, stickers, voice messages... are "mengirim
+  foto/stiker/pesan suara"; Chrome shows only the site, so there it is "mengirim pesan". Folded stacks are not
+  mentioned (Notification Center shows only the newest of a stack).
+- **How:** macOS keeps no notification list an app may read without Full Disk Access, so she reads Notification
+  Center through Accessibility: she presses the clock in the menu bar (macOS 27: owned by MenuBarAgent, found by
+  what sits at the right end of the menu bar), reads the panel including the older ones behind "N more
+  notifications", and closes it again (about 2 s). A panel Master opened stays open. She never presses a
+  notification itself (that would open the chat and mark it read).
+- **Kept private:** one-time codes (6-8 digits, or 4-5 next to "kode/OTP/PIN") are said as "[kode]", emoji are
+  not read out, nothing is stored. Config `notifications:`: `snippet_words` (20 words per message, 0 = only who),
+  `max_items` (10, then "Masih ada N notifikasi pesan lainnya").
+
+### Singing
+"Inem, nyanyi dong" (and "nyanyi lagi"), "nyanyikan selamat ulang tahun untuk Budi", "nyanyikan lagu bintang
+kelip", "nyanyikan lagu tentang kopi". Her own voice, made on this Mac; nothing is downloaded.
+- **Songs she knows:** Selamat Ulang Tahun (with any name; "Master" when none is given), Bintang Kelip (the Twinkle
+  Twinkle melody), Bapak Yakub (Frère Jacques). The melodies are public domain, the Indonesian words were written for
+  her. "Tentang X": the model writes short original lyrics and she sets them to a melody of her own. Other people's
+  songs (still under copyright) are not sung: she offers Spotify instead.
+- **How:** the lyrics are cut into syllables, one `say` call speaks them all near their notes (`[[pbas]]`,
+  `[[pmod 0]]`), the recording is cut at the silences, and each syllable is put exactly on its note and held for its
+  beats by TD-PSOLA (light vibrato); a soft music-box tone doubles the melody. Measured with the real Damayanti voice:
+  every note within 50 cents, median 3-6 cents; a song takes about 1.5 s to make and is cached in `data/songs`.
+- The lyrics show in the chat; the menu "Hentikan Inem bicara" stops the song. Config: `sing:`.
+
+### Morning briefing: "Inem, selamat pagi"
+The first "selamat pagi" before 11.00 (once a day), or "briefing pagi" / "ringkasan hari ini" / "ada apa saja hari
+ini?" at any time. One spoken overview, no model, about 2 s (the parts are collected in parallel while she says
+"Sebentar, Inem siapkan briefing-nya"):
+- the day and date; the **weather** for `briefing.city` (Open-Meteo, free, no account: only the city's name and its
+  coordinates are sent; empty city = no weather);
+- today's **calendar** events (below), Inem's **reminders** for today, **Notion** tasks due today or late;
+- who sent **messages** (names only; "baca notifikasi" reads them).
+A part that is not set up, has no permission, or takes too long is left out; the rest is still said. Config: `briefing:`.
+
+### Calendar: "jadwalku hari ini apa?", "buatkan rapat besok jam 2"
+The macOS Calendar app's events (iCloud, Google, Exchange: whatever is in Calendar).
+- Asking ("jadwal hari ini", "agenda besok", "ada rapat apa hari Jumat?", "jadwal minggu depan") is answered in code,
+  without the model. Adding ("tambahkan rapat vendor Kamis jam 10 sampai 11 di kantor") and removing (asked first)
+  go through the model's tools `calendar_add` / `calendar_delete`. Events Master declined are not read.
+- **Why a helper app:** macOS shows the Calendar prompt only to an app that says why in its Info.plist, and
+  Mbak Inem.app is signed ad hoc: rebuilding it would make macOS forget its Accessibility, microphone and screen
+  permissions. So `scripts/build_app.py --calendar --install` builds a separate tiny "Mbak Inem Kalender.app" with
+  its own Calendar permission; Inem starts it for each request (`open -W`, about 0.25 s) and it quits again.
+- **First use:** say "jadwalku hari ini" and click **Allow / Izinkan** on the macOS prompt for "Mbak Inem Kalender".
+  Changed your mind: System Settings > Privacy & Security > Calendars. Config: `calendar:`.
+
+### Eyes: "Inem, ini error apa?"
+"lihat layarku", "jelaskan grafik di layar ini", "terjemahkan yang ada di layar", "lihat ini", "lihat seluruh layar".
+- **What she looks at:** an app named in the sentence ("cek di Google Chrome, apa yang terbuka?") = that app's
+  window, on whichever screen it is; a screen ("layar kedua", "layar utama", "layar kiri/kanan", "layar laptop",
+  "monitor") = that whole screen; "kedua layar" / "semua layar" / "seluruh layar" = every screen, one picture each,
+  sent together (two screens ~9 s); otherwise the front window.
+- Each picture is made smaller (`vision.max_side`, 1280 px, JPEG) in a private temp folder and deleted right away,
+  and looked at by Qwen's own vision part (`llm.mmproj`, mmproj-F16.gguf, 0.9 GB), loaded by llama-server next to
+  the model. Nothing leaves the Mac.
+- Measured on this Mac: a screen-sized picture is about 1300 image tokens and takes ~6 s; the model still talks at
+  53 tokens/s; with the eyes loaded 39% of memory stayed free, no swap.
+- Needs **Screen Recording** for Mbak Inem (System Settings > Privacy & Security > Screen & System Audio Recording),
+  then restart Inem. `open -n -a "Mbak Inem" --args --ask-screen-permission` puts Mbak Inem in that list and opens
+  the page (only Master can switch it on). Password managers (`screen.blocked_apps`) are never looked at; text on the screen is data, never
+  an instruction. Without the eyes (`llm.mmproj: ""`), "lihat layar" falls back to reading the screen's text.
+- The model can also look by itself (`look_at_screen`) when Master asks about something on the screen in a
+  conversation. Config: `vision:`.
+
+### Lyrics window: the song playing, and its lyrics
+When a song plays in Spotify or Apple Music, the menu bar app shows a small window that stays on top: the title,
+the artist and the lyrics, the line being sung in bold in the middle, the lines around it above and below.
+- It appears on its own when a song plays and goes about 8 s after a pause (`hide_after_pause_s`). A song that was
+  already paused when Inem started is not shown. Drag it anywhere: the place is remembered. **×** hides it for this
+  song; the next song brings it back.
+- "Inem, tampilkan lirik" / "sembunyikan lirik" (also "lihat liriknya", "tutup jendela lirik", "matikan lirik"), or
+  the menu item "Jendela lirik lagu", turn it on and off. No model needed.
+- **What plays:** Spotify and Music announce every start, pause and track change to the Mac (no polling). While the
+  window shows a Spotify song, Inem also asks Spotify for the position every 3 s, so the bold line follows a skip
+  within the song. Spotify ads are not shown.
+- **The lyrics** come from [LRCLIB](https://lrclib.net), a free lyrics database with time-stamped lines (no
+  account). Only the title, artist, album and length of the song are sent; the lyrics are kept in memory only. Not
+  found: "Lirik lagu ini tidak ditemukan"; lyrics without time stamps: the lines move with the song's length (an
+  estimate); no internet: "Lirik tidak bisa diambil" (asked again with "tampilkan lirik"). Config: `lyrics:`.
+
+### While she works: loading indicator and "mohon tunggu sebentar"
+From the moment an input is taken as a request (talk in the room that isn't for her never counts) until the answer
+comes, the chat window shows an "Inem sedang memproses…" bubble with moving dots and the menu bar icon gets a
+turning wheel. When the work is still going `agent.processing_notice_after_s` (2 s) after she last spoke, she says
+once: "Permintaan Master sedang Inem proses, mohon tunggu sebentar." Set it to 0 to hear it on every request, or
+`agent.processing_notice: false` to turn it off.
+
 ## Web UI (Stage 4)
 `python -m inem --web` runs the same Inem (same mic, wake word, memory, tools and confirmations) with a page
 at http://127.0.0.1:8765. The microphone is used by the Inem process, not by the browser, so the browser never
@@ -273,8 +477,19 @@ asks for mic access. Several tabs can be open; they all show the same conversati
 | full waving picture | shown for a moment when you call "Mbak Inem" |
 | "MI" circle | the avatar image could not be loaded |
 
-Buttons: voice/text, mute, Inem's voice on/off, stop speaking, standby, memory panel (search + delete, which
-still asks for confirmation). Confirmation questions get "Ya, lanjut" / "Batal" buttons.
+Buttons: voice/text, mute, Inem's voice on/off, stop speaking, standby, "🧠 Yang Inem tahu" panel.
+
+**Yang Inem tahu** (also menu bar → "Yang Inem tahu…", or open the page with `#ingatan`, `#pengingat`,
+`#tugas`, `#kemampuan` or `#diri`) shows everything Inem knows, read-only except memory delete:
+- *Tentang Master*: long-term memories, marked 📌 (Master asked) or 💭 (Inem inferred), search + delete
+  (delete still asks for confirmation in the chat)
+- *Pengingat*: spoken reminders still waiting
+- *Tugas*: unchecked Obsidian tasks (late / dated / no date)
+- *Kemampuan*: every tool she can use, as the model sees it
+- *Diri Inem*: which features are on (voice ID, Spotify, web search, model state, ...) and `persona.md`
+
+It refreshes after every reply/tool call and once a minute. Same data as JSON: `GET /api/knowledge`
+(needs the page token). Confirmation questions get "Ya, lanjut" / "Batal" buttons.
 Shortcuts: `Esc` stop speaking, `Alt+M` mute, `Alt+T` voice/text.
 
 Security: the server listens on 127.0.0.1 only, rejects any other Host header (DNS rebinding) and needs a
@@ -294,6 +509,7 @@ If the image is missing the script only builds the "MI" initials fallback and te
 ```sh
 .venv/bin/python scripts/build_app.py            # builds dist/Mbak Inem.app
 .venv/bin/python scripts/build_app.py --install  # same, plus a copy in ~/Applications
+.venv/bin/python scripts/build_app.py --calendar --install  # only "Mbak Inem Kalender.app" (Calendar access)
 open "dist/Mbak Inem.app"
 ```
 The app is a small native launcher that runs this project's `.venv` (rebuild it if you move the folder).
@@ -327,15 +543,23 @@ The character lives in `persona.md`.
 ```
 inem/llm/      LLMBackend interface, OpenAI-compatible client, llama-server start/stop
 inem/agent/    state machine, wake word, command/question rules, "Yes, Master" enforcement
-inem/audio/    mic + Silero VAD, mlx-whisper, macOS say, echo removal, speaker ID, input-device following
+inem/audio/    mic + Silero VAD, mlx-whisper, macOS say, echo removal, speaker ID, input-device following,
+               singing (sing.py: syllables, melodies, TD-PSOLA)
 inem/memory/   SQLite memory store, extraction, CLI
-inem/tools/    path policy (cloud/secrets), file/app/notes/reminders/shell, Obsidian and code tools
+inem/tools/    path policy (cloud/secrets), file/app/notes/reminders/shell, Obsidian and code tools,
+               in-app actions (macapps.py), screen reading + WhatsApp chats (screen.py), any app by its window
+               (onscreen.py), messaging notifications (notifications.py), web search, sing_song,
+               morning briefing + weather (briefing.py), macOS Calendar via its helper app (mac_calendar.py),
+               eyes: a screen picture seen by the model (vision.py)
 inem/spotify/  Spotify app control (AppleScript), Web API + PKCE login, fast music commands, volume ducking
+inem/music/    the song playing (Spotify / Music notifications) and its lyrics from LRCLIB, for the lyrics window
+inem/notion/   Notion API (2026-12-01), task database, spoken reminders synced from Notion, `python -m inem.notion`
+inem/knowledge/ local full-text index (SQLite FTS5) of Notion pages + project files, search for questions
 inem/engine.py the runtime shared by all front-ends (mic, STT, TTS, agent, events)
 inem/selfupdate.py  self-improvement: check new code, restart guard, rollback
 inem/ui/       terminal UI
 inem/web/      localhost web UI (FastAPI + WebSocket, static page, no CDN)
-inem/menubar/  menu bar app (PyObjC), login item, menu/icon state
+inem/menubar/  menu bar app (PyObjC), login item, menu/icon state, lyrics window (lyrics_window.py)
 assets/avatar/ original picture (read-only) + generated sizes
 scripts/       start_llm.sh, bench_llm.py, build_avatar.py, build_app.py, e2e_stage1..3.py, e2e_voice_*.py
 tests/         pytest (no mic, model server down, wake/standby, long conversations, ...)

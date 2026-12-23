@@ -21,16 +21,29 @@ def test_standby_ignores_everything_but_wake(cfg, clock):
 def test_wake_plus_command_runs_immediately_with_single_yes(cfg, clock):
     a = make(cfg, clock, replies=["Yes, Master. Safari sudah Inem buka."])
     out = run(a, "Mbak Inem, open Safari")
-    assert out == [("ack", "Yes, Master."), ("result", "Safari sudah Inem buka.")]
+    assert out == [("result", "Yes, Master. Safari sudah Inem buka.")]  # no tool used: one reply, one "Yes, Master." 
     assert a.history[-1]["content"] == "Yes, Master. Safari sudah Inem buka."
 
 
-def test_ack_is_yielded_before_the_model_is_called(cfg, clock):
+def test_no_yes_before_the_model_understood_the_command(cfg, clock):
+    # "Yes, Master." first and then "Maaf, Inem tidak mengerti" sounded like two answers: the model goes first
     a = make(cfg, clock, replies=["Selesai."])
     a.mode = ACTIVE
     g = a.handle("buka Notes")
-    assert next(g).text == "Yes, Master." and a.llm.calls == []
-    assert next(g).kind == "result" and len(a.llm.calls) == 1
+    r = next(g)
+    assert (r.kind, r.text) == ("result", "Yes, Master. Selesai.") and len(a.llm.calls) == 1
+    a.llm.replies = [R.CONFUSED_TAG]
+    assert run(a, "buka jendela waktu di dalam kopi") == [("result", R.CONFUSED)]
+
+
+def test_model_still_loading_is_said_first(cfg, clock):
+    a = make(cfg, clock, replies=["Selesai."])
+    a.mode = ACTIVE
+    a.model_ready = lambda: False
+    assert run(a, "buka Notes") == [("ack", R.MODEL_WAIT), ("result", "Yes, Master. Selesai.")]
+    assert run(a, "apa kabar?")[0] == ("ack", R.MODEL_WAIT)
+    a.model_ready = lambda: True
+    assert run(a, "apa kabar?")[0][0] == "chat"
 
 
 def test_question_gets_address_not_yes(cfg, clock):
@@ -45,7 +58,7 @@ def test_followups_without_wake_then_timeout(cfg, clock):
     a = make(cfg, clock)
     run(a, "Mbak Inem")
     clock.advance(20)
-    assert run(a, "buka Safari")[0] == ("ack", "Yes, Master.")
+    assert run(a, "buka Safari")[0][1].startswith("Yes, Master.")
     clock.advance(29)
     assert not a.check_timeout() and a.mode == ACTIVE
     clock.advance(2)
@@ -76,8 +89,8 @@ def test_stop_phrase(cfg, clock):
 def test_model_server_down(cfg, clock):
     a = make(cfg, clock, down=True)
     out = run(a, "Mbak Inem, buka Safari")
-    assert out[0] == ("ack", "Yes, Master.")
-    assert out[1][0] == "result" and out[1][1].startswith("Maaf, Inem belum bisa melakukan itu karena")
+    assert len(out) == 1  # no "Yes, Master." in front of "Maaf, Inem belum bisa"
+    assert out[0][0] == "result" and out[0][1].startswith("Maaf, Inem belum bisa melakukan itu karena")
     chat = run(a, "apa kabar?")
     assert chat[0][0] == "chat" and "Master" in chat[0][1]
 
@@ -91,7 +104,7 @@ def test_long_conversation_stays_consistent(cfg, clock):
         clock.advance(5)
         out = run(a, t)
         texts = " ".join(x[1] for x in out)
-        assert texts.lower().count("yes, master") + texts.lower().count("yes master") == (1 if out[0][0] == "ack" else 0)
+        assert texts.lower().count("yes, master") + texts.lower().count("yes master") == (1 if out[-1][0] == "result" else 0)
         assert "Master" in texts
         assert a.mode == ACTIVE
     assert len(a.history) <= 2 * a.max_turns

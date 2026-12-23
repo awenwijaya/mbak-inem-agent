@@ -21,6 +21,9 @@ def build_args(c) -> list[str]:
         args += ["--spec-type", s.type]
         if getattr(s, "draft_model", None) and s.type != "draft-mtp":
             args += ["-md", str(expand(s.draft_model)), "-ngld", "999"]
+    mm = getattr(c, "mmproj", "") or ""
+    if mm and expand(mm).exists():  # Inem's eyes (vision): 0.9 GB more, "Inem, ini error apa?"
+        args += ["--mmproj", str(expand(mm))]
     args += [str(a) for a in (getattr(c, "extra_args", None) or [])]
     return args
 

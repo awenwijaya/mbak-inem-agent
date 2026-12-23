@@ -206,10 +206,52 @@ def test_fast_path_matches(text, want):
 
 @pytest.mark.parametrize("text", [
     "buka laporan.docx", "buat folder baru", "buka jendela baru", "buka tab baru di word", "buat catatan baru",
-    "bikin dokumen baru", "tab baru itu apa sih", "buka chrome", "buat dokumen baru di word lalu tulis surat lamaran",
+    "bikin dokumen baru", "tab baru itu apa sih", "buat dokumen baru di word lalu tulis surat lamaran",
+    "buka file laporan", "buka file", "buka foto liburan", "buka youtube",
 ])
 def test_fast_path_leaves_the_rest_to_the_model(text):
     assert match(text) is None
+
+
+FAKE_APPS = {n.lower(): Path(f"/Applications/{n}.app") for n in
+             ["Google Chrome", "Safari", "Spotify", "WhatsApp", "Microsoft Word", "System Settings", "Terminal",
+              "Bluetooth File Exchange", "Photo Booth"]}
+
+
+@pytest.fixture(autouse=True)
+def _apps(monkeypatch):  # the same "installed" apps on every machine
+    monkeypatch.setattr(M, "installed_apps", lambda max_age_s=60.0: FAKE_APPS)
+
+
+@pytest.mark.parametrize("text,app", [
+    ("buka Google Chrome.", "Google Chrome"), ("buka chrome", "Google Chrome"), ("tolong bukain spotify dong", "Spotify"),
+    ("Buka WhatsApp", "WhatsApp"), ("buka word", "Microsoft Word"), ("jalankan aplikasi terminal", "Terminal"),
+    ("buka settings", "System Settings"), ("open safari", "Safari"),
+])
+def test_open_installed_app_without_the_model(text, app):
+    got = match(text)
+    assert got[:2] == (app, "open_app")
+    # one word of a longer name ("settings" -> System Settings) is marked as a guess: an item on screen may win
+    assert got[2] == ({"guess": True} if text == "buka settings" else {})
+
+
+@pytest.mark.parametrize("text", ["buka file", "buka photo", "buka kalkulator", "buka spotify lalu putar lagu jazz",
+                                  "buka whatsapp, carikan kontak Budi", "buka chat budi", "buka yang pertama"])
+def test_open_app_only_when_clearly_installed(text):
+    assert match(text) is None
+
+
+def test_open_app_fast_path_runs_the_open_app_tool(cfg, acts):
+    from inem.tools.base import Tool, params, s
+    opened = []
+    reg = tools(acts)
+    reg.add(Tool("open_app", "Buka aplikasi.", params(["name"], name=s("nama")),
+                 lambda a: opened.append(a["name"]) or f"OK: aplikasi {a['name']} dibuka"))
+    a = Agent(cfg, FakeLLM(down=True), "persona", tools=reg)
+    a.mode = ACTIVE
+    out = [(r.kind, r.text) for r in a.handle("buka google chrome", "voice")]
+    assert out == [("ack", "Yes, Master."), ("result", "Aplikasi Google Chrome dibuka, Master.")]
+    assert opened == ["Google Chrome"] and a.llm.calls == []  # works while the model is still loading
 
 
 def test_agent_runs_app_command_without_model(cfg, clock, acts):

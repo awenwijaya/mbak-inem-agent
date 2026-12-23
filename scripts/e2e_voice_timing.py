@@ -169,7 +169,7 @@ def run_case(pause: float, echo: bool, baseline: bool) -> tuple[bool, list[str]]
     if eng.barged:
         log.append(f"(barge-in x{eng.barged})")
     heard_cmd = any(l.startswith("user:") and "safari" in l.lower() for l in log)
-    acked = any(l == "reply: Yes, Master." for l in log)
+    acked = any(l.startswith("reply: Yes, Master.") for l in log)
     return heard_cmd and acked, log
 
 
