@@ -124,6 +124,11 @@ reminders:                     # "Inem, ingatkan aku jam 12 untuk makan siang": 
   notify: true                 # also show a macOS notification (in case Master is away from the speakers)
   missed_max_hours: 12         # Inem was off/asleep at that time: still tell Master if it is at most this late
 
+ledger:                        # hutang piutang: "Budi pinjam uangku 50 ribu", "siapa yang masih hutang ke aku?"
+  enabled: true
+  db_path: data/ledger.db      # local only, never synced anywhere
+  remind_time: "09:00"         # on a loan's due date Inem reminds Master out loud at this time (needs reminders)
+
 code:                          # "ubah kode ..." : small changes locally, big ones handed to Claude Code
   enabled: true
   project_roots: [~/Documents/Projects]   # Claude Code may only work inside these (one subfolder = one project)

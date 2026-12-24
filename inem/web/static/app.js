@@ -151,6 +151,7 @@ function render(ev, live = true) {
     case "speak_end": stopSpeakAnim(); break;
     case "memories": renderMemories(ev.items); break;
     case "knowledge": renderKnowledge(ev); break;
+    case "graph": renderGraph(ev); break;
   }
 }
 
@@ -283,6 +284,140 @@ function renderTools(tools) {
   }
 }
 
+function renderDebts(l) {
+  const ul = $("debtList");
+  ul.innerHTML = "";
+  if (l === null || l === undefined) { $("dOwed").textContent = $("dOwe").textContent = "–";
+    return emptyRow(ul, "Pencatatan hutang piutang dimatikan (ledger.enabled di config.yaml)."); }
+  $("dOwed").textContent = l.owed_text;
+  $("dOwe").textContent = l.owe_text;
+  if (!l.people.length) return emptyRow(ul, "Belum ada catatan hutang piutang.");
+  for (const p of l.people) {
+    const li = el("li", p.late ? "late" : "");
+    const row = el("div", "row");
+    const dir = p.balance > 0 ? "berhutang ke Master" : p.balance < 0 ? "Master berhutang" : "lunas";
+    row.append(el("span", "who", p.name), el("span", "dir", dir), el("span", "amt", p.balance ? p.amount : "✓"));
+    li.append(row);
+    if (p.due) li.append(el("small", "meta", `jatuh tempo ${p.when}` + (p.late ? " · terlambat" : "")));
+    const det = el("details");
+    det.append(el("summary", "", `Riwayat (${p.entries.length})`));
+    const ol = el("ol");
+    for (const e of p.entries) {
+      ol.append(el("li", "", `#${e.id} · ${e.date} · ${e.what} ${e.amount}` + (e.note ? ` (${e.note})` : "")
+        + (e.due ? ` · jatuh tempo ${e.due}` : "")));
+    }
+    det.append(ol);
+    li.append(det);
+    ul.appendChild(li);
+  }
+}
+
+// ---- knowledge graph ("Peta") -------------------------------------------------------------------------
+let graph = null, graphWanted = false;
+const CAT_ORDER = ["skill", "app", "source", "project", "tech", "personal", "money", "notion"];
+function shapeIcon(cat) {
+  const c = GraphView.CATS[cat], ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("viewBox", "0 0 12 12");
+  const shapes = { circle: ["circle", { cx: 6, cy: 6, r: 5 }], ring: ["circle", { cx: 6, cy: 6, r: 4, fill: "#fffaf1", "stroke-width": 2.4 }],
+    square: ["rect", { x: 1.5, y: 1.5, width: 9, height: 9, rx: 2 }], triangle: ["path", { d: "M6 1 L11 10.5 L1 10.5 Z" }],
+    diamond: ["path", { d: "M6 0.5 L11.5 6 L6 11.5 L0.5 6 Z" }], hexagon: ["path", { d: "M6 0.5 L11 3.3 L11 8.7 L6 11.5 L1 8.7 L1 3.3 Z" }] };
+  const [tag, attrs] = shapes[c.shape];
+  const s = document.createElementNS(ns, tag);
+  for (const [k, v] of Object.entries({ fill: c.color, stroke: c.shape === "ring" ? c.color : "rgba(43,29,26,.55)", "stroke-width": 1, ...attrs })) s.setAttribute(k, v);
+  svg.append(s);
+  return svg;
+}
+function ensureGraph() {
+  if (graph) return graph;
+  graph = new GraphView($("gCanvas"), $("gTip"), { onSelect: renderGraphInfo });
+  const leg = $("gLegend");
+  for (const cat of CAT_ORDER) {
+    const b = el("button");
+    b.dataset.cat = cat;
+    b.title = "Sembunyikan / tampilkan";
+    b.append(shapeIcon(cat), el("span", "", GraphView.CATS[cat].label), el("b", "n", ""));
+    b.onclick = () => b.classList.toggle("off", !graph.toggleCat(cat));
+    leg.append(b);
+  }
+  return graph;
+}
+function loadGraph() { graphWanted = true; send({ type: "graph" }); }
+function renderGraph(g) {
+  const v = ensureGraph();
+  $("gEmpty").textContent = g.nodes.length > 2 ? "" : "Belum banyak yang Inem tahu.";
+  v.setData(g);
+  const per = {};
+  for (const n of g.nodes) per[n.cat] = (per[n.cat] || 0) + 1;
+  $("gLegend").querySelectorAll("button").forEach((b) => {
+    b.querySelector(".n").textContent = per[b.dataset.cat] || 0;
+    b.classList.toggle("hidden", !per[b.dataset.cat]);
+  });
+  const list = $("gList");  // the table view: every node, by kind, each one selectable
+  list.innerHTML = "";
+  for (const cat of ["hub", ...CAT_ORDER]) {
+    const ns = g.nodes.filter((n) => n.cat === cat).sort((a, b) => a.label.localeCompare(b.label, "id"));
+    if (!ns.length) continue;
+    list.append(el("h5", "", `${GraphView.CATS[cat].label} (${ns.length})`));
+    const box = el("div");
+    for (const n of ns) { const b = el("button", "", n.label); b.onclick = () => graph.selectId(n.id); box.append(b); }
+    list.append(box);
+  }
+}
+function renderGraphInfo(n) {
+  const box = $("gInfo");
+  box.innerHTML = "";
+  if (!graph || !graph.data) return;
+  $("gLegend").querySelectorAll("button").forEach((b) => b.classList.toggle("off", graph.hidden.has(b.dataset.cat)));
+  const d = graph.data;
+  if (!n) {
+    const c = d.counts, parts = [];
+    for (const [t, label] of Object.entries(d.types)) if (c[t] && t !== "inem" && t !== "master") parts.push(`${c[t]} ${label.toLowerCase()}`);
+    box.append(el("p", "note", `${d.nodes.length} simpul, ${d.edges.length} hubungan: ${parts.join(", ")}. Klik sebuah simpul untuk melihat hubungannya.`));
+    return;
+  }
+  const head = el("div", "gtype");
+  head.append(shapeIcon(n.cat === "hub" ? "source" : n.cat), el("span", "", d.types[n.type] || n.type));
+  box.append(head, el("h4", "", n.label));
+  const detail = n.type === "skill" && n.name && !n.builtin ? `${n.detail}` : n.detail;
+  if (detail && detail !== n.label) box.append(el("p", "", detail));
+  if (n.type === "skill" && n.name && !n.builtin) box.append(el("code", "meta", n.name));
+  const groups = new Map();
+  const INV = { bisa: "kemampuan milik", termasuk: "termasuk kelompok", memakai: "dipakai oleh", membaca: "dibaca oleh",
+    mengubah: "diubah oleh", punya: "milik", berisi: "ada di", menyebut: "disebut di", tentang: "dibahas di",
+    melayani: "dilayani oleh", "kode Inem sendiri": "kodenya ada di", mengenali: "dikenali oleh" };
+  for (const l of graph.neighbours(n)) {
+    const rel = l.out ? l.rel : (INV[l.rel] || l.rel);
+    if (!groups.has(rel)) groups.set(rel, []);
+    groups.get(rel).push(l.node);
+  }
+  for (const [rel, ns] of groups) {
+    box.append(el("div", "rel", `${rel} (${ns.length})`));
+    const chips = el("div", "chips");
+    for (const m of ns.sort((a, b) => b.degree - a.degree).slice(0, 40)) {
+      const b = el("button", "", m.label);
+      b.title = d.types[m.type] || m.type;
+      b.onclick = () => graph.selectId(m.id);
+      chips.append(b);
+    }
+    if (ns.length > 40) chips.append(el("span", "note", `+${ns.length - 40} lainnya`));
+    box.append(chips);
+  }
+  if (n.url) { const a = el("a", "", "Buka di Notion ↗"); a.href = n.url; a.target = "_blank"; a.rel = "noopener"; box.append(a); }
+}
+$("gSearch").addEventListener("input", () => { if (graph) graph.search($("gSearch").value); });
+$("gSearch").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && graph) { const hits = graph.search($("gSearch").value); if (hits.length) graph.select(hits[0]); }
+  if (e.key === "Escape") { $("gSearch").value = ""; if (graph) graph.search(""); }
+});
+$("gFit").onclick = () => graph && graph.fit();
+$("gFull").onclick = () => {
+  const on = $("graphSec").classList.toggle("full");
+  $("gFull").textContent = on ? "✕" : "⛶";
+  $("gFull").title = on ? "Keluar dari layar penuh (Esc)" : "Layar penuh";
+  setTimeout(() => graph && graph.fit(), 50);
+};
+
 function renderKnowledge(k) {
   if ($("memSearch").value) send({ type: "memories", q: $("memSearch").value });
   else renderMemories(k.memories);
@@ -290,11 +425,13 @@ function renderKnowledge(k) {
   renderTasks(k.tasks);
   renderStatus(k.status);
   renderTools(k.tools);
+  renderDebts(k.ledger);
   $("persona").textContent = k.persona || "(persona.md tidak ditemukan)";
   setCount("cMem", k.memories && k.memories.length);
   setCount("cRem", k.reminders && k.reminders.length);
   setCount("cTask", k.tasks && k.tasks.items.length);
   setCount("cTools", k.tools.length || null);
+  setCount("cDebt", k.ledger ? k.ledger.people.filter((p) => p.balance).length || null : null);
   $("memAll").classList.toggle("hidden", !(k.memories && k.memories.length));
 }
 
@@ -302,12 +439,17 @@ let kTimer = null;
 function loadKnowledge(delay = 0) {  // debounced: a tool call often sends several events at once
   if (!panelOpen()) return;
   clearTimeout(kTimer);
-  kTimer = setTimeout(() => send({ type: "knowledge" }), delay);
+  kTimer = setTimeout(() => {
+    send({ type: "knowledge" });
+    if (!$("graphSec").classList.contains("hidden")) loadGraph();
+  }, delay);
 }
 const loadMemories = () => loadKnowledge(300);
 function showTab(name) {
   panel.querySelectorAll(".tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === name));
   panel.querySelectorAll("section[data-tab]").forEach((s) => s.classList.toggle("hidden", s.dataset.tab !== name));
+  if (name === "graph") { ensureGraph().resize(); if (!graphWanted) loadGraph(); }
+  else $("graphSec").classList.remove("full");
 }
 panel.querySelectorAll(".tabs button").forEach((b) => (b.onclick = () => showTab(b.dataset.tab)));
 function togglePanel(open = !panelOpen()) {
@@ -368,10 +510,14 @@ $("btnStandby").onclick = () => send({ type: "standby" });
 $("btnVoice").onclick = () => send({ type: state.voice_id === "enrolling" ? "enroll_cancel" : "enroll" });
 $("btnMem").onclick = () => togglePanel();
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") { send({ type: "stop" }); $("wave").classList.add("hidden"); }
+  if (e.key === "Escape") {
+    send({ type: "stop" }); $("wave").classList.add("hidden");
+    if ($("graphSec").classList.contains("full")) $("gFull").click();
+  }
   if (e.altKey && e.code === "KeyM") { e.preventDefault(); $("btnMute").click(); }
   if (e.altKey && e.code === "KeyT") { e.preventDefault(); $("btnMode").click(); }
 });
-const HASH_TAB = { "#ingatan": "mem", "#tahu": "mem", "#pengingat": "rem", "#tugas": "task", "#kemampuan": "tools", "#diri": "self" };
+const HASH_TAB = { "#ingatan": "mem", "#tahu": "mem", "#pengingat": "rem", "#tugas": "task", "#hutang": "debt",
+  "#kemampuan": "tools", "#peta": "graph", "#diri": "self" };
 if (HASH_TAB[location.hash]) { showTab(HASH_TAB[location.hash]); togglePanel(true); }
 input.focus();

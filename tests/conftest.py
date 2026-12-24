@@ -39,6 +39,7 @@ def cfg(tmp_path):
     c = load_config()
     c.reminders.db_path = str(tmp_path / "reminders.db")  # never Master's real reminders
     c.reminders.notify = False
+    c.ledger.db_path = str(tmp_path / "ledger.db")  # never Master's real hutang piutang
     c.code.project_roots = [str(tmp_path / "projects")]  # never Master's real projects
     c.code.data_dir = str(tmp_path / "code_jobs")
     c.obsidian.vault = str(tmp_path / "vault")  # never Master's real Obsidian vault (absent = tools off)

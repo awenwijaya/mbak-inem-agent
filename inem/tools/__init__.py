@@ -21,6 +21,13 @@ def build_registry(cfg, reminders=None, vault_clock=None, spotify=None, notion=N
     if reminders is not None:
         from .reminders import make_reminder_tools
         reg.add(*make_reminder_tools(reminders))
+    lgcfg = getattr(cfg, "ledger", None)
+    reg.ledger = None
+    if lgcfg is not None and getattr(lgcfg, "enabled", False):  # hutang piutang, local SQLite
+        from ..config import expand
+        from .ledger import LedgerStore, make_ledger_tools
+        reg.ledger = LedgerStore(expand(getattr(lgcfg, "db_path", "data/ledger.db")))
+        reg.add(*make_ledger_tools(reg.ledger, reminders, str(getattr(lgcfg, "remind_time", "09:00") or "09:00")))
     napi, ntasks = notion if notion else (None, None)
     reg.notion_tasks = ntasks
     if ntasks is not None:  # Master's tasks + reminders live in Notion (replaces the Obsidian task tools)

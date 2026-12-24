@@ -807,7 +807,11 @@ class Agent:
                 else R.finalize_chat(text or "")
             self._remember(sess.user, body)
             kind = "chat"
-        self._last_exchange, self._claimed_save = (sess.user, sess.prev), R.claims_saved(body)
+        # "sudah Inem catat" right after a tool that writes (a reminder, a task, hutang piutang) is true, not a
+        # claim about her memory: only check the claim when no such tool succeeded in this request
+        wrote = any(ok and getattr(self.tools.tools.get(name), "action", False) for name, ok in sess.executed) \
+            if self.tools else False
+        self._last_exchange, self._claimed_save = (sess.user, sess.prev), R.claims_saved(body) and not wrote
         if body == R.CONFUSED:
             self._last_exchange = None  # nothing worth remembering in a request she didn't understand
         return Reply(body, kind)

@@ -102,6 +102,58 @@ aside pre { white-space: pre-wrap; word-wrap: break-word; font: 13px/1.5 ui-mono
 .klist li button { background: #f1e5d3; color: var(--burgundy); padding: 2px 8px; }
 .klist.tools li { padding: 6px 0; }
 .note.warn { color: #b0661a; }
+/* ---- hutang piutang ---- */
+.dtotals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 4px 0 6px; }
+.dtotals div { background: #fff; border: 1px solid #eadfcd; border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; }
+.dtotals small { color: var(--muted); font-size: 12px; }
+.dtotals b { font-size: 18px; color: var(--ink); font-variant-numeric: tabular-nums; }
+.klist.debts li { flex-direction: column; gap: 4px; }
+.klist.debts .row { display: flex; gap: 8px; align-items: baseline; width: 100%; }
+.klist.debts .row .who { flex: 1; font-weight: 600; }
+.klist.debts .row .amt { font-variant-numeric: tabular-nums; font-weight: 600; }
+.klist.debts .dir { font-size: 12px; padding: 1px 7px; border-radius: 999px; background: #f1e5d3; color: var(--ink); }
+.klist.debts details { width: 100%; font-size: 12.5px; color: var(--muted); }
+.klist.debts details summary { cursor: pointer; }
+.klist.debts details ol { margin: 4px 0 0; padding-left: 18px; }
+.klist.debts details li { display: list-item; padding: 2px 0; border: 0; font-size: 12.5px; }
+
+/* ---- peta pengetahuan ---- */
+#graphSec:not(.hidden) { display: flex; flex-direction: column; gap: 8px; }
+.gbar { display: flex; gap: 4px; }
+.gbar input { flex: 1; }
+.gbar button { background: #f1e5d3; color: var(--burgundy); padding: 4px 10px; }
+.glegend { display: flex; flex-wrap: wrap; gap: 4px; }
+.glegend button { display: inline-flex; align-items: center; gap: 5px; background: #fff; color: var(--ink);
+  border: 1px solid #e3d6c2; font-size: 12px; padding: 2px 8px; border-radius: 999px; }
+.glegend button.off { opacity: .45; text-decoration: line-through; }
+.glegend svg { width: 11px; height: 11px; flex: none; }
+.gwrap { position: relative; flex: none; height: 430px; border: 1px solid #eadfcd; border-radius: 12px; background: #fffaf1;
+  overflow: hidden; touch-action: none; }
+.gwrap canvas { display: block; cursor: grab; }
+.gtip { position: absolute; pointer-events: none; background: #fff; border: 1px solid #e3d6c2; border-radius: 8px;
+  padding: 5px 8px; box-shadow: 0 4px 14px rgba(43,29,26,.12); display: flex; flex-direction: column; max-width: 240px;
+  font-size: 12.5px; color: var(--ink); }
+.gtip small { color: var(--muted); }
+.gempty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 13px; }
+.gempty:empty { display: none; }
+.ginfo { font-size: 13px; }
+.ginfo .gtype { color: var(--muted); font-size: 12px; display: flex; gap: 5px; align-items: center; }
+.ginfo svg { width: 12px; height: 12px; flex: none; }
+.ginfo h4 { margin: 2px 0 4px; font-size: 15px; color: var(--burgundy); word-break: break-word; }
+.ginfo p { margin: 0 0 6px; }
+.ginfo .rel { margin: 6px 0 2px; font-size: 12px; color: var(--muted); }
+.ginfo .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.ginfo .chips button, .glist button { background: #f1e5d3; color: var(--ink); font-size: 12px; padding: 2px 8px; border-radius: 999px; }
+.ginfo .chips button:hover, .glist button:hover { background: #ead9bf; }
+.glist summary { cursor: pointer; font-size: 13px; color: var(--burgundy); }
+.glist h5 { margin: 8px 0 3px; font-size: 12px; color: var(--muted); }
+.glist div div { display: flex; flex-wrap: wrap; gap: 4px; }
+#graphSec.full { position: fixed; inset: 0; z-index: 60; background: #fffaf1; padding: 14px 18px; overflow: auto; }
+#graphSec.full .gwrap { height: calc(100vh - 120px); min-height: 320px; }
+#graphSec.full .ginfo { position: fixed; right: 32px; top: 112px; width: 310px; max-height: calc(100vh - 150px);
+  overflow: auto; background: #fff; border: 1px solid #e3d6c2; border-radius: 12px; padding: 10px 12px;
+  box-shadow: 0 6px 20px rgba(43,29,26,.12); }
+
 @media (max-width: 900px) { aside { position: fixed; inset: 0 0 0 auto; width: min(420px, 100vw);
   box-shadow: -10px 0 30px rgba(0,0,0,.15); z-index: 5; } }
 button.danger { background: #f1e5d3; color: #a1222f; }

@@ -87,6 +87,12 @@ def create_app(engine, cfg, port: int, token: str | None = None) -> FastAPI:
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         return await asyncio.get_running_loop().run_in_executor(None, engine.knowledge)
 
+    @app.get("/api/graph")
+    async def graph(request: Request):
+        if not authorized(request):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return await asyncio.get_running_loop().run_in_executor(None, engine.graph_json)
+
     @app.websocket("/ws")
     async def ws(sock: WebSocket):
         if sock.query_params.get("token") != token or sock.headers.get("origin") not in allowed_origins \
@@ -144,6 +150,9 @@ async def handle_client(engine, sock: WebSocket, msg: dict):
     elif t == "knowledge":
         data = await asyncio.get_running_loop().run_in_executor(None, engine.knowledge)
         await sock.send_json({"type": "knowledge", **data})
+    elif t == "graph":
+        data = await asyncio.get_running_loop().run_in_executor(None, engine.graph_json)
+        await sock.send_json({"type": "graph", **data})
     elif t == "memories":
         await sock.send_json({"type": "memories", "items": [m.__dict__ for m in engine.memories(str(msg.get("q", "")))]})
 

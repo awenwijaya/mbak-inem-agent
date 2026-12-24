@@ -173,6 +173,43 @@ class Index:
         with self._lock:
             return list(self.db.execute("SELECT id, title FROM docs WHERE source=? ORDER BY title", (source,)))
 
+    def listing(self, source: str) -> list[tuple[str, str, str, str, str]]:
+        """(id, title, location, project, stamp) of every document from one source."""
+        with self._lock:
+            return list(self.db.execute("SELECT id, title, location, project, stamp FROM docs WHERE source=?", (source,)))
+
+    CODE_EXT = ("py", "ts", "tsx", "js", "jsx", "mjs", "cjs", "gs", "swift", "go", "rs", "php", "java", "kt", "rb")
+
+    def docs_mentioning(self, phrase: str, source: str = "project") -> dict[str, tuple[int, int]]:
+        """{project (or Notion database): (documents containing this word or phrase, of which source code
+        outside tests)}."""
+        q = '"' + phrase.replace('"', " ") + '"'
+        code = " OR ".join(f"d.location LIKE '%.{e}'" for e in self.CODE_EXT)
+        with self._lock:
+            try:
+                rows = self.db.execute(
+                    "SELECT d.project, COUNT(DISTINCT chunks.doc_id), COUNT(DISTINCT CASE WHEN (" + code + ") AND "
+                    "d.location NOT LIKE '%/test%' AND d.location NOT LIKE '%.test.%' AND d.location NOT LIKE '%.spec.%' "
+                    "THEN chunks.doc_id END) FROM chunks JOIN docs d ON d.id = chunks.doc_id "
+                    "WHERE chunks MATCH ? AND d.source = ? GROUP BY d.project", (q, source)).fetchall()
+            except sqlite3.OperationalError:
+                return {}
+        return {r[0]: (r[1], r[2]) for r in rows}
+
+    def code_mentioning(self, word: str) -> list[tuple[str, str, str]]:
+        """(project, file, chunk) of non-test source files whose text contains this word (to check imports)."""
+        q = '"' + word.replace('"', " ") + '"'
+        code = " OR ".join(f"d.location LIKE '%.{e}'" for e in self.CODE_EXT)
+        with self._lock:
+            try:
+                return self.db.execute(
+                    "SELECT d.project, d.location, chunks.body FROM chunks JOIN docs d ON d.id = chunks.doc_id "
+                    "WHERE chunks MATCH ? AND d.source = 'project' AND (" + code + ") AND d.location NOT LIKE "
+                    "'%/test%' AND d.location NOT LIKE '%.test.%' AND d.location NOT LIKE '%.spec.%' AND "
+                    "d.location NOT LIKE '%/node_modules/%'", (q,)).fetchall()
+            except sqlite3.OperationalError:
+                return []
+
     def count(self, source: str) -> int:
         with self._lock:
             return self.db.execute("SELECT COUNT(*) FROM docs WHERE source=?", (source,)).fetchone()[0]

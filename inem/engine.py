@@ -13,6 +13,7 @@ import difflib
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Callable
 
 from .agent import responder as R
@@ -59,6 +60,9 @@ class Engine:
         self.tools = build_registry(cfg, reminders=self.reminders, spotify=self.spotify,
                                     notion=(self.notion_api, self.notion_tasks), llm=self.llm)
         self.selfupdate = getattr(self.tools, "selfupdate", None) if self.tools else None
+        if self.tools is not None:  # "apa hubungan project A dengan B?": her map of what she can do and knows
+            from .tools.graph import make_graph_tools
+            self.tools.add(*make_graph_tools(self.knowledge_graph))
         self.agent = Agent(cfg, self.llm, load_persona(cfg), history_dir=hist, memory=self.memory, tools=self.tools)
         self.tts = SayTTS(cfg)
         if tts is not None:
@@ -410,6 +414,11 @@ class Engine:
         if self.tools:
             out["tools"] = [{"name": t.name, "description": t.description, "action": t.action}
                             for t in self.tools.tools.values()]
+        ledger = getattr(self.tools, "ledger", None) if self.tools else None
+        out["ledger"] = None
+        if ledger is not None:
+            from .tools.ledger import ledger_view
+            out["ledger"] = ledger_view(ledger)
         sp = self.spotify
         api = getattr(sp, "api", None)
         out["status"] = {
@@ -427,6 +436,20 @@ class Engine:
         with contextlib.suppress(OSError):
             out["persona"] = load_persona(self.cfg)
         return out
+
+    def knowledge_graph(self, k: dict | None = None):
+        """Inem's knowledge graph (inem/knowledge/graph.py), built fresh from what she has now (worker thread)."""
+        from .knowledge.graph import build_graph
+        k = k if k is not None else self.knowledge()
+        kb = getattr(self.tools, "knowledge", None) if self.tools else None
+        features = {"memory": self.memory is not None, "voice_id": self.voice_id,
+                    "briefing": bool(getattr(self.tools, "briefing", None)) if self.tools else False,
+                    "lyrics": bool(getattr(self.tools, "lyrics", None)) if self.tools else False}
+        return build_graph(k, kb=kb, ledger=k.get("ledger"), features=features,
+                           self_project=Path(__file__).resolve().parents[1].name)
+
+    def graph_json(self) -> dict:
+        return self.knowledge_graph().to_json()
 
     async def forget(self, ids: list[int] | str):
         if not self.memory:

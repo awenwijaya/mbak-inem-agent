@@ -34,7 +34,7 @@
     <button id="btnTts">🔊 Suara on</button>
     <button id="btnStop" title="Esc">⏹ Diam</button>
     <button id="btnStandby">💤 Standby</button>
-    <button id="btnMem" title="Ingatan, pengingat, tugas dan kemampuan Inem">🧠 Yang Inem tahu</button>
+    <button id="btnMem" title="Ingatan, pengingat, tugas, hutang piutang, kemampuan dan peta pengetahuan Inem">🧠 Yang Inem tahu</button>
     <button id="btnVoice" title="Kenali suara Master: suara orang lain dan TV diabaikan">🎙 Kenali suara</button>
   </nav>
 </header>
@@ -51,7 +51,9 @@
       <button data-tab="mem" class="on">Tentang Master <b id="cMem"></b></button>
       <button data-tab="rem">Pengingat <b id="cRem"></b></button>
       <button data-tab="task">Tugas <b id="cTask"></b></button>
+      <button data-tab="debt">Hutang <b id="cDebt"></b></button>
       <button data-tab="tools">Kemampuan <b id="cTools"></b></button>
+      <button data-tab="graph">🕸 Peta</button>
       <button data-tab="self">Diri Inem</button>
     </nav>
     <section data-tab="mem">
@@ -69,8 +71,40 @@
       <div id="taskList"></div>
       <p class="note">Tugas yang belum dicentang di Obsidian. Bilang "tugas … sudah beres" untuk mencentang.</p>
     </section>
+    <section data-tab="debt" class="hidden">
+      <div class="dtotals">
+        <div><small>Orang berhutang ke Master</small><b id="dOwed">Rp0</b></div>
+        <div><small>Master berhutang</small><b id="dOwe">Rp0</b></div>
+      </div>
+      <ul id="debtList" class="klist debts"></ul>
+      <p class="note">Bilang ke Inem: "Budi pinjam uangku 50 ribu, bayarnya Jumat", "aku hutang ke Andi 200 ribu",
+        "Budi sudah bayar 20 ribu", "hutang Andi sudah lunas", "siapa saja yang masih hutang?",
+        "hapus catatan hutang nomor 3". Tersimpan hanya di Mac ini (<code>data/ledger.db</code>).</p>
+    </section>
     <section data-tab="tools" class="hidden">
       <div id="toolList"></div>
+    </section>
+    <section data-tab="graph" id="graphSec" class="hidden">
+      <div class="gbar">
+        <input id="gSearch" placeholder="Cari di peta… (Enter = pilih)" autocomplete="off">
+        <button id="gFit" title="Tampilkan semua (atau klik dua kali di ruang kosong)">⤢</button>
+        <button id="gFull" title="Layar penuh">⛶</button>
+      </div>
+      <div id="gLegend" class="glegend" aria-label="Jenis simpul (klik untuk sembunyikan / tampilkan)"></div>
+      <div class="gwrap">
+        <canvas id="gCanvas" role="img" aria-label="Peta pengetahuan Inem: kemampuan Inem dan yang Inem tahu tentang Master"></canvas>
+        <div id="gTip" class="gtip hidden"></div>
+        <div id="gEmpty" class="gempty">Memuat peta…</div>
+      </div>
+      <div id="gInfo" class="ginfo" aria-live="polite"></div>
+      <details class="glist">
+        <summary>Daftar semua simpul</summary>
+        <div id="gList"></div>
+      </details>
+      <p class="note">Kiri: yang Inem bisa (kemampuan dan aplikasi yang dipakai). Kanan: yang Inem tahu tentang Master
+        (ingatan, pengingat, tugas, hutang piutang, Notion, project dan teknologinya). Garis putus-putus = hanya
+        disebut. Seret untuk menggeser, scroll untuk zoom, klik simpul untuk melihat hubungannya.
+        Bisa juga tanya Inem: "apa hubungan production-tracker dengan to-do-list?"</p>
     </section>
     <section data-tab="self" class="hidden">
       <h3>Yang sedang aktif</h3>
@@ -93,6 +127,7 @@
     <p>Yes Master, ada yang bisa Inem bantu?</p>
   </div>
 </div>
+<script src="/static/graph.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>
