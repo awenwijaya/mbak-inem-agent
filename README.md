@@ -1,3 +1,8 @@
+<p align="center">
+  <img src="docs/images/banner.jpg" width="100%"
+       alt="Mbak Inem: a voice-first personal assistant that runs 100% on your Mac">
+</p>
+
 # Personal Agent
 
 A voice-first personal assistant that runs **100% on your Mac**: a local LLM (llama.cpp), local speech
@@ -14,12 +19,28 @@ She speaks Indonesian, answers to "Mbak Inem" / "Inem", and calls you "Master".
 - **Long-term memory** in local SQLite, with automatic fact extraction and voice-confirmed deletion
 - **Tools**: files (Spotlight search, read PDF/Word/text), apps, Apple Notes/Reminders (On My Mac only),
   spoken reminders, Obsidian tasks, small code edits, shell commands, **Spotify**; destructive actions always need confirmation
+- **Hutang piutang**: "Budi pinjam uangku 50 ribu", "Budi sudah bayar 20 ribu", "siapa yang masih hutang?";
+  amounts parsed in code, due dates spoken as reminders, local SQLite only
+- **Knowledge graph** ("Peta"): her skills and everything she knows about Master as one interactive map, and
+  questions like "apa hubungan project A dengan B?"
 - **Safety rules in code**: cloud folders and secrets are never touched, confirmations come from code, and she
   can't claim a tool ran when it didn't
 - **Three front-ends** sharing one runtime: terminal, localhost web UI with an animated avatar, and a menu bar app
 
 Status: Stages 0–5 done (model + benchmark, terminal voice, memory, tools, web UI, menu bar app), plus voice ID,
 mic following, spoken reminders, Obsidian tasks, code tools and Spotify. See `bench/STAGE0.md` for model benchmarks.
+
+## Screenshots
+The web UI (`--web`, also opened from the menu bar app). All names, amounts and projects below are demo data.
+
+**Chat**: typed or spoken requests, with each tool call shown under the request
+![Chat with Mbak Inem: recording a debt, a spoken reminder, a memory, and a question about two projects](docs/images/screenshot-chat.png)
+
+**Yang Inem tahu → Hutang**: who owes Master money and whom Master owes, with due dates and history
+![The Hutang tab: totals both ways and a balance per person](docs/images/screenshot-hutang.png)
+
+**Yang Inem tahu → 🕸 Peta**: the knowledge graph, with her skills, the apps she uses and what she knows about Master
+![The knowledge graph map in full screen: skills, apps, projects, technologies, notes and debts as linked nodes](docs/images/screenshot-peta.png)
 
 ## Requirements
 - Apple Silicon Mac (built on M1 Max, 64 GB), macOS with the **Damayanti** (id_ID) voice
@@ -239,6 +260,38 @@ Every folder in `knowledge.project_roots` (`~/Documents/Projects`) is one projec
 (README, description, git branch, last commits, uncommitted changes). Questions naming a project put its overview
 first ("project production tracker sudah sampai mana?"). Tools: `search_knowledge`, `read_notion_page`,
 `project_info`. First index of 16 projects (~3,100 files): ~30 s, then a few seconds every `knowledge.project_minutes`.
+
+### Hutang piutang: "Budi pinjam uangku 50 ribu, bayarnya Jumat"
+Who owes Master money and whom Master owes, kept in `data/ledger.db` (`ledger:` in config.yaml; never synced
+anywhere). Tools `debt_record` / `debt_payment` / `debt_list` / `debt_delete` (delete asks for confirmation).
+- The model only passes the words ("50 ribu", "1,5 juta", "Rp150.000", "dua ratus lima puluh ribu"); the amount
+  is computed in code (`inem/tools/ledger.py: parse_rupiah`), never by the model.
+- One running balance per person (`Pak Budi` = `budi`; a first name alone means the one full name it starts,
+  "Budi" → "Budi Santoso", but never another full name). "Budi sudah bayar" works out who paid from the balance;
+  "lunas" = the whole rest; an overpayment turns the balance around and says so.
+- A due date ("besok", "Jumat", "tanggal 5", or YYYY-MM-DD) becomes a spoken reminder at `ledger.remind_time`
+  (09.00) that day; payments settle the oldest loans first and cancel the reminders of loans paid off.
+- Panel tab *Hutang*: totals both ways, each person with balance, due date (late in orange) and history.
+- "Sudah Inem catat" after one of these tools is true: the memory honesty check only applies when no write tool
+  succeeded in that request.
+
+### Knowledge graph: "apa hubungan production-tracker dengan to-do-list?"
+`inem/knowledge/graph.py` builds one graph from what Inem already has, locally and without the model, every
+time it is asked (the project part is cached until the next index sync, ~0.8 s first, ~10 ms after):
+- **Inem** → skill groups → every tool / built-in feature → the apps and services they use (Spotify, WhatsApp,
+  Kalender, Claude Code, ...) and the knowledge they read or change.
+- **Master** → memories, reminders, tasks, hutang piutang (one node per person), Notion (databases, the 12 newest
+  pages each) and the projects on this Mac → what each project is built with. *memakai* needs evidence: a
+  manifest (package.json, requirements, pyproject), a file type (Dockerfile, .tsx, ...) or an import line in
+  non-test code; a name only seen in docs/config is *menyebut* (dashed line).
+- Notes link to the projects, technologies, people and Notion pages they name; words shared by two or more notes
+  become topics.
+- Tool `knowledge_graph(topic, other)`: what something is linked to (with similar projects), how two things are
+  related (shared links, else the shortest chain), or a summary of the map.
+- Panel tab *🕸 Peta* (`#peta`): canvas map (pan, zoom, drag, click a node for its links as clickable chips, search,
+  hide kinds via the legend, full screen, "Daftar semua simpul" as a text list). Each kind has its own colour
+  and shape, and nodes have labels, so colour is never the only cue. Same data: `GET /api/graph` (token) or the
+  websocket message `{"type": "graph"}`.
 
 ### Code changes
 Two ways, the model picks (or Master says "pakai Claude Code"):
@@ -480,12 +533,14 @@ asks for mic access. Several tabs can be open; they all show the same conversati
 Buttons: voice/text, mute, Inem's voice on/off, stop speaking, standby, "🧠 Yang Inem tahu" panel.
 
 **Yang Inem tahu** (also menu bar → "Yang Inem tahu…", or open the page with `#ingatan`, `#pengingat`,
-`#tugas`, `#kemampuan` or `#diri`) shows everything Inem knows, read-only except memory delete:
+`#tugas`, `#hutang`, `#kemampuan`, `#peta` or `#diri`) shows everything Inem knows, read-only except memory delete:
 - *Tentang Master*: long-term memories, marked 📌 (Master asked) or 💭 (Inem inferred), search + delete
   (delete still asks for confirmation in the chat)
 - *Pengingat*: spoken reminders still waiting
 - *Tugas*: unchecked Obsidian tasks (late / dated / no date)
+- *Hutang*: hutang piutang per person, totals, due dates and history
 - *Kemampuan*: every tool she can use, as the model sees it
+- *🕸 Peta*: the knowledge graph (see above)
 - *Diri Inem*: which features are on (voice ID, Spotify, web search, model state, ...) and `persona.md`
 
 It refreshes after every reply/tool call and once a minute. Same data as JSON: `GET /api/knowledge`
@@ -550,11 +605,13 @@ inem/tools/    path policy (cloud/secrets), file/app/notes/reminders/shell, Obsi
                in-app actions (macapps.py), screen reading + WhatsApp chats (screen.py), any app by its window
                (onscreen.py), messaging notifications (notifications.py), web search, sing_song,
                morning briefing + weather (briefing.py), macOS Calendar via its helper app (mac_calendar.py),
-               eyes: a screen picture seen by the model (vision.py)
+               eyes: a screen picture seen by the model (vision.py), hutang piutang (ledger.py),
+               the knowledge graph as a tool (graph.py)
 inem/spotify/  Spotify app control (AppleScript), Web API + PKCE login, fast music commands, volume ducking
 inem/music/    the song playing (Spotify / Music notifications) and its lyrics from LRCLIB, for the lyrics window
 inem/notion/   Notion API (2026-12-01), task database, spoken reminders synced from Notion, `python -m inem.notion`
-inem/knowledge/ local full-text index (SQLite FTS5) of Notion pages + project files, search for questions
+inem/knowledge/ local full-text index (SQLite FTS5) of Notion pages + project files, search for questions,
+               the knowledge graph (graph.py)
 inem/engine.py the runtime shared by all front-ends (mic, STT, TTS, agent, events)
 inem/selfupdate.py  self-improvement: check new code, restart guard, rollback
 inem/ui/       terminal UI
