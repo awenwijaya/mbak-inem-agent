@@ -90,6 +90,37 @@ def test_build_avatar_missing_source_writes_only_initials(cfg, tmp_path):
     assert sorted(p.name for p in (tmp_path / "gen").iterdir()) == ["initials.png", "initials_64.png"]
 
 
+def test_page_boots_avatar_animations(client):
+    import json, re
+    html = client.get("/", headers=H).text
+    boot = json.loads(re.search(r'<script id="boot" type="application/json">(.*?)</script>', html, re.S).group(1))
+    ov = boot["overlays"]
+    assert ov["animations"] is True and ov["header"] == {"cx": 0.51, "cy": 0.4, "r": 0.4}
+    m = ov["mouth"]
+    assert 0 < m["cx"] < 1 and 0 < m["w"] < 0.3 and 0 < m["open"] < 0.05 and m["chin"] > 0 and m["fade"] > 0
+    xs = [x for x, _ in m["edge"]]
+    assert len(xs) >= 2 and xs == sorted(xs)
+    # the measured teeth edge spans the mouth, corner to corner, and lies in the lower half of her face
+    assert abs(xs[0] - (m["cx"] - m["w"] / 2)) < 0.01 and abs(xs[-1] - (m["cx"] + m["w"] / 2)) < 0.01
+    assert all(0.3 < y < 0.5 for _, y in m["edge"])
+    assert 'class="ears"' in html and 'class="book"' in html  # listening waves and the book while thinking
+
+
+def test_animation_settings_fall_back_when_broken(cfg):
+    from types import SimpleNamespace
+    from inem.web.server import MOUTH, _animation
+    cfg.avatar.mouth = SimpleNamespace(cx=0.5, edge="nonsense")
+    a = _animation(cfg)
+    assert a["mouth"]["cx"] == 0.5 and a["mouth"]["w"] == MOUTH["w"] and a["mouth"]["edge"] == MOUTH["edge"]
+    cfg.avatar.mouth = SimpleNamespace(edge=[[0.6, 0.41], [0.5, 0.39]])
+    assert _animation(cfg)["mouth"]["edge"] == [[0.5, 0.39], [0.6, 0.41]]  # kept, sorted left to right
+    cfg.avatar.animations = False
+    assert _animation(cfg)["animations"] is False
+    del cfg.avatar.mouth, cfg.avatar.header
+    a = _animation(cfg)
+    assert a["mouth"]["edge"] == MOUTH["edge"] and a["header"]["r"] == 0.4
+
+
 def test_generated_avatar_files_exist():
     gen = ROOT / "assets/avatar/generated"
     if not gen.exists():

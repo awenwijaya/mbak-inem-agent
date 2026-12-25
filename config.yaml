@@ -288,6 +288,39 @@ avatar:
   face: {cx: 0.532, cy: 0.315, r: 0.18}  # menu bar + app icon
   bust: {cx: 0.525, cy: 0.385, r: 0.29}   # chat / reply avatar
   header: {cx: 0.51, cy: 0.40, r: 0.40}   # web header
+  animations: true                        # listening waves, a book while she thinks, her mouth while she speaks
+  mouth:                                  # her mouth, as fractions of the original image: while she speaks only the
+    cx: 0.5439                            # on-screen picture moves (Master allowed it), the file never changes
+    w: 0.1094                             # corner to corner
+    chin: 0.057                           # lower lip + chin below the edge: moves with the jaw
+    fade: 0.08                            # below that, back to still (neck)
+    open: 0.02                            # widest opening, at her loudest
+    edge:                                 # lower edge of her upper teeth (= top of the lower lip), left to right
+      - [0.4893, 0.3809]
+      - [0.4932, 0.3838]
+      - [0.498, 0.3867]
+      - [0.5029, 0.3896]
+      - [0.5078, 0.3921]
+      - [0.5127, 0.3936]
+      - [0.5176, 0.3955]
+      - [0.5225, 0.3975]
+      - [0.5273, 0.3989]
+      - [0.5312, 0.3994]
+      - [0.5352, 0.4004]
+      - [0.5391, 0.4014]
+      - [0.543, 0.4028]
+      - [0.5469, 0.4033]
+      - [0.5518, 0.4033]
+      - [0.5566, 0.4033]
+      - [0.5615, 0.4033]
+      - [0.5664, 0.4014]
+      - [0.5713, 0.3979]
+      - [0.5762, 0.394]
+      - [0.5801, 0.3916]
+      - [0.5859, 0.3882]
+      - [0.5908, 0.3857]
+      - [0.5957, 0.3813]
+      - [0.5986, 0.3779]
   overlays:                               # state overlays drawn ON TOP of the same image (face never changed)
     standby_filter: "grayscale(1) brightness(0.85)"
     ring_color: "#c9a227"                 # gold, from the kebaya

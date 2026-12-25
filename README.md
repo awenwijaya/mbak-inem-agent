@@ -523,11 +523,11 @@ asks for mic access. Several tabs can be open; they all show the same conversati
 | Avatar | Meaning |
 |---|---|
 | grayscale, gray dot | STANDBY |
-| full color, soft pulsing ring | ACTIVE, listening (pulses faster while she hears speech) |
-| slowly rotating ring | thinking / working |
-| ring that grows with her voice | speaking (loudness is measured from the spoken audio) |
+| full color, soft pulsing ring, sound arcs moving in from both sides | ACTIVE, listening with the mic on (faster while she hears speech, and she tilts her head a little, leaning in) |
+| slowly rotating ring, a small open book whose pages turn, a gentle reading sway | thinking / working |
+| her mouth opens and closes with her voice, ring grows with it | speaking (loudness is measured from the spoken audio, every 50 ms) |
 | crossed-out mic badge | mic muted or typing mode |
-| full waving picture | shown for a moment when you call "Mbak Inem" |
+| full waving picture | shown for a moment when you call "Mbak Inem" (her mouth moves there too) |
 | "MI" circle | the avatar image could not be loaded |
 
 Buttons: voice/text, mute, Inem's voice on/off, stop speaking, standby, "🧠 Yang Inem tahu" panel.
@@ -558,6 +558,12 @@ The original picture is kept read-only in `assets/avatar/original/inem.png` and 
 .venv/bin/python scripts/build_avatar.py
 ```
 Crop positions, the image path and overlay colors/timings are under `avatar:` in `config.yaml`.
+
+The moving mouth (Master allowed it, 2026-12-24) is drawn in the page only: a canvas over the picture moves the
+real photo's lower lip and chin down by up to `avatar.mouth.open` and shades the opening under her upper teeth.
+The image files are never changed. `avatar.mouth.edge` is the lower edge of her upper teeth, measured on the
+photo; for a different picture, measure it again (or set `avatar.animations: false` to turn all animations off).
+With the system setting "Reduce motion" the waves and the book stay still.
 If the image is missing the script only builds the "MI" initials fallback and tells you what to do.
 
 ## Menu bar app (Stage 5)

@@ -28,7 +28,39 @@ def _overlays(cfg) -> dict:
     get = lambda k, d: getattr(o, k, d) if o else d
     return {"standby_filter": get("standby_filter", "grayscale(1) brightness(0.85)"),
             "ring_color": get("ring_color", "#c9a227"), "thinking_color": get("thinking_color", "#8e2b3a"),
-            "pulse_seconds": get("pulse_seconds", 2.2), "wave_seconds": get("wave_seconds", 2.5)}
+            "pulse_seconds": get("pulse_seconds", 2.2), "wave_seconds": get("wave_seconds", 2.5),
+            **_animation(cfg)}
+
+
+# Where the mouth is in Master's original image, as fractions of its width (x, lengths) and height (y).
+# cx, w: middle and corner-to-corner width; edge: the lower edge of her upper teeth (= where the lower lip
+# starts), left to right, measured on the photo; chin: lower lip + chin below that edge (moves with the jaw);
+# fade: below that, back to still; open: widest opening, at her loudest. Master allowed the real mouth to move
+# on screen (2026-12-24); the image file itself is never changed.
+MOUTH = {"cx": 0.5439, "w": 0.1094, "chin": 0.057, "fade": 0.08, "open": 0.02,
+         "edge": [[0.4893, 0.3809], [0.4932, 0.3838], [0.498, 0.3867], [0.5029, 0.3896], [0.5078, 0.3921], [0.5127, 0.3936], [0.5176, 0.3955], [0.5225, 0.3975], [0.5273, 0.3989], [0.5312, 0.3994], [0.5352, 0.4004], [0.5391, 0.4014], [0.543, 0.4028], [0.5469, 0.4033], [0.5518, 0.4033], [0.5566, 0.4033], [0.5615, 0.4033], [0.5664, 0.4014], [0.5713, 0.3979], [0.5762, 0.394], [0.5801, 0.3916], [0.5859, 0.3882], [0.5908, 0.3857], [0.5957, 0.3813], [0.5986, 0.3779]]}
+
+
+def _animation(cfg) -> dict:
+    a = getattr(cfg, "avatar", None)
+    get = lambda obj, k, d: getattr(obj, k, d) if obj is not None else d
+    m = get(a, "mouth", None)
+    h = get(a, "header", None)
+    mouth = {k: float(get(m, k, v)) for k, v in MOUTH.items() if k != "edge"}
+    edge = get(m, "edge", None)
+    try:
+        mouth["edge"] = sorted([float(x), float(y)] for x, y in edge) if edge else MOUTH["edge"]
+    except (TypeError, ValueError):
+        mouth["edge"] = MOUTH["edge"]
+    header = {k: float(get(h, k, v)) for k, v in {"cx": 0.51, "cy": 0.40, "r": 0.40}.items()}
+    size = [1, 1]
+    try:  # the original's aspect, so fractions map onto the crops exactly (only the header is read)
+        from PIL import Image
+        with Image.open(expand(get(a, "path", "assets/avatar/inem.png"))) as im:
+            size = list(im.size)
+    except Exception:
+        pass
+    return {"animations": bool(get(a, "animations", True)), "mouth": mouth, "header": header, "size": size}
 
 
 def create_app(engine, cfg, port: int, token: str | None = None) -> FastAPI:

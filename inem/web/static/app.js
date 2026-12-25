@@ -77,13 +77,130 @@ function setLoading(on) {
   if (chat.lastElementChild !== loadingEl) { chat.appendChild(loadingEl); scroll(); }  // always the last line
 }
 
+// ---- her mouth while she speaks ---------------------------------------------------------------
+// The real photo's lower lip and chin move down with the loudness of her voice and the opening under her
+// upper teeth is shaded dark. Only this canvas changes; the image file never does (Master allowed the
+// moving mouth on 2026-12-24). Where the mouth is: avatar.mouth in config.yaml (fractions of the original).
+const smooth = (z) => (z <= 0 ? 0 : z >= 1 ? 1 : z * z * (3 - 2 * z));
+class Mouth {
+  constructor(img, crop) {
+    this.img = img; this.crop = crop; this.ready = false; this.d = -1; this.open = 0;
+    const go = () => { try { this.init(); } catch (e) { this.cv && this.cv.remove(); } };
+    if (img.complete && img.naturalWidth) go(); else img.addEventListener("load", go, { once: true });
+  }
+  init() {
+    const img = this.img, W = img.naturalWidth, H = img.naturalHeight, M = ov.mouth, [W0, H0] = ov.size;
+    const c = this.crop(W0, H0);                 // the part of the original this picture shows (original px)
+    const sx = W / c.w, sy = H / c.h;            // original px -> this picture's px
+    this.cx = (M.cx * W0 - c.x) * sx; this.hw = M.w / 2 * W0 * sx;
+    this.chin = M.chin * W0 * sy; this.fade = M.fade * W0 * sy; this.max = M.open * W0 * sy;
+    const pts = M.edge.map(([fx, fy]) => [(fx * W0 - c.x) * sx, (fy * H0 - c.y) * sy]);
+    const top = Math.min(...pts.map((p) => p[1])), low = Math.max(...pts.map((p) => p[1]));
+    const x0 = Math.max(0, Math.floor(this.cx - this.hw * 1.7)), x1 = Math.min(W, Math.ceil(this.cx + this.hw * 1.7));
+    const y0 = Math.max(0, Math.floor(top - 2)), y1 = Math.min(H, Math.ceil(low + this.chin + this.fade + 2));
+    if (x1 <= x0 || y1 <= y0 || pts.length < 2) return;
+    this.box = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    // the teeth edge for every column (between the measured points: a straight line; beyond them: the corners)
+    this.edges = Float32Array.from({ length: this.box.w }, (_, i) => {
+      const X = x0 + i + 0.5;
+      if (X <= pts[0][0]) return pts[0][1];
+      for (let k = 1; k < pts.length; k++)
+        if (X <= pts[k][0]) return pts[k - 1][1] + (pts[k][1] - pts[k - 1][1]) * (X - pts[k - 1][0]) / (pts[k][0] - pts[k - 1][0]);
+      return pts[pts.length - 1][1];
+    });
+    this.work = document.createElement("canvas"); this.work.width = W; this.work.height = H;
+    this.wctx = this.work.getContext("2d", { willReadFrequently: true });
+    this.wctx.drawImage(img, 0, 0);
+    this.src = this.wctx.getImageData(x0, y0, this.box.w, this.box.h);
+    this.out = this.wctx.createImageData(this.box.w, this.box.h);
+    this.cv = document.createElement("canvas"); this.cv.className = "mouth"; this.cv.setAttribute("aria-hidden", "true");
+    img.after(this.cv);
+    this.ctx = this.cv.getContext("2d");
+    this.ready = true;
+    new ResizeObserver(() => this.layout()).observe(img);
+    this.layout();
+  }
+  layout() {  // the canvas lies exactly over the picture's content box, at device pixels
+    const img = this.img, dpr = window.devicePixelRatio || 1, w = img.clientWidth, h = img.clientHeight;
+    if (!w || !h) return;
+    Object.assign(this.cv.style, { left: img.offsetLeft + img.clientLeft + "px", top: img.offsetTop + img.clientTop + "px",
+      width: w + "px", height: h + "px" });
+    this.cv.width = Math.round(w * dpr); this.cv.height = Math.round(h * dpr);
+    this.d = -1; this.paint(this.open);
+  }
+  paint(open) {  // open: 0 (closed, the photo as it is) .. 1 (widest)
+    this.open = open;
+    if (!this.ready || !this.cv.width) return;
+    const d = this.max * Math.max(0, Math.min(1, open));
+    if (Math.abs(d - this.d) < 0.04) return;
+    this.d = d;
+    this.warp(d);
+    this.wctx.putImageData(this.out, this.box.x, this.box.y);
+    this.ctx.imageSmoothingQuality = "high";
+    this.ctx.clearRect(0, 0, this.cv.width, this.cv.height);
+    this.ctx.drawImage(this.work, 0, 0, this.cv.width, this.cv.height);
+  }
+  warp(d) {
+    const { box, cx, hw, chin, fade, edges } = this, s = this.src.data, o = this.out.data, w = box.w, h = box.h;
+    if (d <= 0) { o.set(s); return; }
+    const jaw = hw * 1.6;
+    for (let x = 0; x < w; x++) {
+      const dx = box.x + x + 0.5 - cx, u = dx / hw, v = dx / jaw;
+      const lipW = Math.abs(u) < 1 ? 1 - u * u : 0;               // the opening: widest in the middle, shut at the corners
+      const jawW = Math.abs(v) < 1 ? (1 - v * v) ** 2 : 0;        // the chin: wider and softer
+      const e = edges[x];                                           // lower edge of the upper teeth
+      for (let y = 0; y < h; y++) {
+        const Y = box.y + y + 0.5, t = Y - e, i = (y * w + x) * 4;
+        let D = 0;
+        if (t > 0) {
+          const g = t <= chin ? 1 : t >= chin + fade ? 0 : 0.5 + 0.5 * Math.cos(Math.PI * (t - chin) / fade);
+          D = d * (lipW + (jawW - lipW) * smooth(t / chin)) * g;
+        }
+        if (D < 0.02) { o[i] = s[i]; o[i + 1] = s[i + 1]; o[i + 2] = s[i + 2]; o[i + 3] = s[i + 3]; continue; }
+        const from = Y - D;                                         // where this pixel comes from in the photo
+        const at = (yy, k) => {                                     // the photo at row yy (between pixels: mixed)
+          const r = Math.min(h - 1, Math.max(0, yy - box.y - 0.5)), r0 = Math.floor(r), r1 = Math.min(h - 1, r0 + 1), f = r - r0;
+          return s[(r0 * w + x) * 4 + k] * (1 - f) + s[(r1 * w + x) * 4 + k] * f;
+        };
+        if (from >= e) { for (let k = 0; k < 4; k++) o[i + k] = at(from, k); continue; }
+        // inside the open mouth: dark under the teeth, a little warmer towards the lower lip and the middle
+        const q = Math.min(1, t / D), shade = 0.7 + 0.3 * lipW;
+        const dark = [(48 + 62 * q * q) * shade, (14 + 22 * q * q) * shade, (18 + 22 * q * q) * shade];
+        const top = Math.min(1, t), bottom = Math.min(1, e - from);  // soft edges against the teeth and the lip
+        const a = Math.min(top, bottom), edgeY = top < bottom ? Y : e + 0.5;
+        for (let k = 0; k < 3; k++) o[i + k] = at(edgeY, k) * (1 - a) + dark[k] * a;
+        o[i + 3] = 255;
+      }
+    }
+  }
+}
+const mouths = [];
+if (ov.animations) {
+  document.body.classList.add("anim");
+  const hc = ov.header;
+  mouths.push(new Mouth($("avatarImg"), (W0, H0) => {
+    const r = hc.r * Math.min(W0, H0);
+    return { x: hc.cx * W0 - r, y: hc.cy * H0 - r, w: 2 * r, h: 2 * r };
+  }));
+  const wimg = $("wave").querySelector("img");
+  if (wimg) mouths.push(new Mouth(wimg, (W0, H0) => ({ x: 0, y: 0, w: W0, h: H0 })));
+}
+const paintMouths = (open) => mouths.forEach((m) => m.paint(open));
+
 function startSpeakAnim(env, frame) {
   stopSpeakAnim();
   const t0 = performance.now();
+  let open = 0;
   const step = () => {
-    const i = Math.floor((performance.now() - t0) / (frame * 1000));
+    const f = (performance.now() - t0) / (frame * 1000), i = Math.floor(f);
     root.setProperty("--level", i < env.length ? env[i] : 0);
+    // between two 50 ms loudness values: mixed, then eased so the mouth opens quickly and closes a bit slower
+    const a = env[i] ?? 0, b = env[i + 1] ?? 0, lv = i < env.length ? a + (b - a) * (f - i) : 0;
+    const want = Math.min(1, Math.max(0, (lv - 0.06) / 0.75));
+    open += (want - open) * (want > open ? 0.55 : 0.3);
+    paintMouths(open);
     if (i < env.length + 5) speakAnim = requestAnimationFrame(step);
+    else paintMouths(0);
   };
   speakAnim = requestAnimationFrame(step);
 }
@@ -91,6 +208,7 @@ function stopSpeakAnim() {
   if (speakAnim) cancelAnimationFrame(speakAnim);
   speakAnim = null;
   root.setProperty("--level", 0);
+  paintMouths(0);
 }
 
 function showWave() {
@@ -482,7 +600,16 @@ function connect() {
       loadKnowledge();
     } else render(ev);
   };
-  ws.onclose = () => { $("status").textContent = "Terputus… menyambung ulang"; setTimeout(connect, 1500); };
+  ws.onclose = () => { $("status").textContent = "Terputus… menyambung ulang"; setTimeout(reconnect, 1500); };
+}
+// After Inem restarts it has a new token, so this page could never get back in: once the new Inem answers,
+// reload the page (that also brings in any new page code, e.g. new animations).
+async function reconnect() {
+  try {
+    const r = await fetch("/", { cache: "no-store" });
+    if (r.ok && !(await r.text()).includes(JSON.stringify(BOOT.token))) { location.reload(); return; }
+  } catch (e) { /* Inem is not back yet */ }
+  connect();
 }
 connect();
 
